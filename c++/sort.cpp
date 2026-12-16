@@ -1,4 +1,5 @@
-// Reads lines from stdin, sorts them with std::sort, writes them to stdout.
+// Reads lines from stdin, heapsorts them with std::make_heap + std::sort_heap,
+// writes them to stdout.
 #include <algorithm>
 #include <iostream>
 #include <string>
@@ -12,7 +13,8 @@ int main() {
         lines.push_back(std::move(line));
     }
 
-    std::sort(lines.begin(), lines.end());
+    std::make_heap(lines.begin(), lines.end());
+    std::sort_heap(lines.begin(), lines.end());
 
     for (const std::string& s : lines) {
         std::cout << s << '\n';
