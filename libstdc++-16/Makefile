@@ -1,7 +1,7 @@
-CXX ?= g++
+CXX = g++-16
 CXXFLAGS ?= -O2 -Wall -Wextra
 
-sort: sort.cpp
+sort: ../c++/sort.cpp
 	$(CXX) $(CXXFLAGS) -o $@ $<
 
 .PHONY: clean
