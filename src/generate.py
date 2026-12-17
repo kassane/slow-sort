@@ -23,8 +23,7 @@ import random
 import string
 
 DATA_DIR = "data"
-FILE_SIZE = 10_000_000          # bytes; exact size of every generated file (divisible by 8)
-LOG2_N = 21                     # floor(log2(line count)); anti_heapsort_floyd yields ~FILE_SIZE/4 lines
+FILE_SIZE = 100_000_000         # bytes; exact size of every generated file (divisible by 8)
 
 
 # ===========================================================================
@@ -94,6 +93,21 @@ def anti_heapsort_floyd(nbytes):
     return ["b"] * n_bulk + [long_string, long_string]
 
 
+def _solve_cxx_log2n(total_lines):
+    """Fixed point for floor(log2(line count)) of a C++ generator. The line
+    count depends on the forcing depth (deeper forcing adds steering) and the
+    depth is 2*floor(log2(line count)), so the two are mutually dependent.
+    `total_lines(lg)` returns the exact line count the generator produces at a
+    trial lg; iterate until lg == floor(log2(total_lines(lg)))."""
+    lg = (FILE_SIZE // 4).bit_length() - 1      # initial guess: ~FILE_SIZE/4 lines
+    for _ in range(100):
+        new_lg = total_lines(lg).bit_length() - 1
+        if new_lg == lg:
+            return lg
+        lg = new_lg
+    raise RuntimeError("C++ log2(line count) did not converge")
+
+
 def main():
     write_lines("evil-libstdc++-16.txt", gen_libstdcxx())
     write_lines("evil-libc++-23.txt", gen_libcxx())
@@ -119,7 +133,12 @@ def main():
 # D C payload A B | Y Z
 # We peel two elements Y Z.
 def gen_libstdcxx():
-    depth_limit = 2 * LOG2_N
+    def total_lines(lg):
+        steering = 2 + 4 * lg              # front(2) + tail(R=2*depth_limit=4*lg)
+        payload = (FILE_SIZE - 3 * steering) // 4 + 2   # 3 bytes/steering line
+        return steering + payload
+    lg = _solve_cxx_log2n(total_lines)
+    depth_limit = 2 * lg
     R = 2 * depth_limit                    # exact peel budget: 2 per level
 
     # The two largest steering values (R, R+1 are the top two of R+2 values).
@@ -131,7 +150,7 @@ def gen_libstdcxx():
     steering_bytes = sum(len(s) + 1 for s in front + tail)
     lines = front + anti_heapsort_floyd(FILE_SIZE - steering_bytes) + tail
 
-    assert len(lines).bit_length() - 1 == LOG2_N, "line count outside LOG2_N range"
+    assert len(lines).bit_length() - 1 == lg, "line count disagrees with solved lg"
     return lines
 
 
@@ -233,11 +252,17 @@ def _build(payload, depth):
 
 
 def gen_libcxx():
-    depth = 2 * LOG2_N
+    def total_lines(lg):
+        depth = 2 * lg
+        steering_bytes = 27 * depth        # 9 lines/level * 3 bytes * depth levels
+        payload = (FILE_SIZE - steering_bytes) // 4 + 2
+        return payload + 9 * depth         # _build prepends 9 lines per level
+    lg = _solve_cxx_log2n(total_lines)
+    depth = 2 * lg
     steering_bytes = 9 * sum(len(short_string(i, 2, "c", "z")) + 1 for i in range(depth))
     lines = _build(anti_heapsort_floyd(FILE_SIZE - steering_bytes), depth)
 
-    assert len(lines).bit_length() - 1 == LOG2_N, "line count outside LOG2_N range"
+    assert len(lines).bit_length() - 1 == lg, "line count disagrees with solved lg"
     return lines
 
 
