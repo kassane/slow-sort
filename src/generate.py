@@ -68,28 +68,18 @@ def main():
 # ---------------------------------------------------------------------------
 # libstdc++ std::sort is introsort: median-of-3 quicksort that falls back to
 # heapsort once the recursion depth exceeds depth_limit = 2*floor(log2(n)).
-# Introsort caps the comparison *count* at O(n log n), so the only lever for
-# time is comparison *cost* -- hence long strings. The plan (verified against a
-# faithful simulation of libstdc++'s partition logic and against the real sort):
 #
-# Drive quicksort to its depth limit while leaving a clean heapsort payload, by
-# peeling the two largest elements every partition:
+# Drive quicksort to its depth limit while leaving a clean anti-heapsort
+# payload, plus two large elements.
 #
-#   * The pivot is the median of {a[first+1], a[mid], a[last-1]}. We keep first
-#     pinned at 0 (the big block is always the left one, carried by the loop)
-#     and shrink last by 2 each level. Two large "steering" values sit at the
-#     front (a[0], a[1]) and a run of R sorted large values sits at the tail,
-#     ordered so a[n-1] is the largest of the run, a[n-2] next, and so on.
-#   * At every level the median-of-3 picks the current 3rd-largest value, and
-#     the partition moves exactly the two largest to the right -- a clean peel
-#     of 2. After depth_limit levels the depth hits 0 and introsort heapsorts
-#     the surviving low block, which is the anti_heapsort payload.
-#   * R is sized exactly: R = 2*depth_limit, so every steering value is peeled
-#     and none is left loitering in the heap except the pivot slot (a large
-#     value, which lands harmlessly at the root). Crucially NO value smaller
-#     than the payload survives into the heap.
+# One quicksort iteration:
 #
-# Ordering: "aaa...a" < "b" < "ea" < "eb" < ...
+# Z Y payload A B C D
+# Median of 3 (Y, payload, D) is D. Pivot is put first:
+# D Y payload A B C Z
+# Hoare partition:
+# D C payload A B | Y Z
+# We peel two elements Y Z.
 def gen_libstdcxx():
     depth_limit = 2 * LOG2_N
     R = 2 * depth_limit                    # exact peel budget: 2 per level
