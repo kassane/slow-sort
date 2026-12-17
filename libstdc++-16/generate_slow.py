@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Generate a slow input for the libstdc++-16 heapsort demo (c++/sort.cpp).
 
-The file is mostly single-character lines "a", with two identical long
+The file is mostly single-character lines "b", with two identical long
 "aaa...a" strings on the last two lines. The sort program reads the lines
 into a vector in file order, so those two long strings land in the final two
 array slots -- the two right-most leaves of the binary heap that
@@ -9,11 +9,15 @@ std::make_heap builds (for a heap of size n, node i has children 2i+1 and
 2i+2, so the leaves are the high-index entries and the right-most two are
 indices n-2 and n-1).
 
-A comparison of "a" against a long string resolves at the first character
-(by length), so it is cheap; a comparison of the two *identical* long
-strings must scan all LENGTH characters, so it is expensive. Steering the
-heap so those two strings are repeatedly compared with each other makes the
-O(n log n) comparison count carry an O(LENGTH) cost per relevant compare.
+Because "aaa...a" < "b" (they differ at the first character), the long
+strings are the smallest elements, so in the max-heap they stay down at the
+leaves instead of being sifted up toward the root.
+
+A comparison of "b" against a long string resolves at the first character,
+so it is cheap; a comparison of the two *identical* long strings must scan
+all LENGTH characters, so it is expensive. Steering the heap so those two
+strings are repeatedly compared with each other makes the O(n log n)
+comparison count carry an O(LENGTH) cost per relevant compare.
 """
 import sys
 
@@ -32,7 +36,7 @@ def main():
     long_string = "a" * length
     with open(path, "w") as f:
         for _ in range(n - 2):
-            f.write("a\n")
+            f.write("b\n")
         # Last two lines -> array indices n-2 and n-1: the right-most leaves.
         f.write(long_string + "\n")
         f.write(long_string + "\n")
