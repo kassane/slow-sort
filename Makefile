@@ -1,15 +1,14 @@
+SHELL := /bin/bash
+
 CXX_LIBSTDCXX = g++
 CXX_LIBCXX    = clang++-23 -stdlib=libc++
 CXXFLAGS      = -O2 -Wall -Wextra
 
-SRC = src/sort.cpp
+SRC  = src/sort.cpp
+DATA = data/random.txt data/evil-libstdc++-16.txt data/evil-libc++-23.txt
 
-.PHONY: all clean data
+.PHONY: all clean data time time-libstdc++ time-libc++
 all: bin/sort-libstdc++ bin/sort-libc++
-
-# Generate all sort inputs into data/.
-data:
-	python3 src/generate.py
 
 bin/sort-libstdc++: $(SRC) | bin
 	$(CXX_LIBSTDCXX) $(CXXFLAGS) -o $@ $<
@@ -19,6 +18,27 @@ bin/sort-libc++: $(SRC) | bin
 
 bin:
 	mkdir -p bin
+
+# Generate all sort inputs into data/ (one run produces all three files).
+$(DATA) &: src/generate.py
+	python3 src/generate.py
+
+data: $(DATA)
+
+# Time each compiler on random data and on its own evil data.
+time: time-libstdc++ time-libc++
+
+time-libstdc++: bin/sort-libstdc++ data/random.txt data/evil-libstdc++-16.txt
+	@echo "libstdc++ on random data:"
+	time ./bin/sort-libstdc++ < data/random.txt > /dev/null
+	@echo "libstdc++ on evil data:"
+	time ./bin/sort-libstdc++ < data/evil-libstdc++-16.txt > /dev/null
+
+time-libc++: bin/sort-libc++ data/random.txt data/evil-libc++-23.txt
+	@echo "libc++ on random data:"
+	time ./bin/sort-libc++ < data/random.txt > /dev/null
+	@echo "libc++ on evil data:"
+	time ./bin/sort-libc++ < data/evil-libc++-23.txt > /dev/null
 
 clean:
 	rm -rf bin
