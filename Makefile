@@ -1,19 +1,14 @@
-CXX_GCC   = g++-16
-CXX_CLANG = clang++-23
-CXXFLAGS ?= -O2 -Wall -Wextra
 
 SRC = src/sort.cpp
 
 .PHONY: all clean
-all: bin/sort-gcc bin/sort-clang
+all: bin/sort-libstdc++ bin/sort-libc++
 
-# libstdc++ (GCC 16)
-bin/sort-gcc: $(SRC) | bin
-	$(CXX_GCC) $(CXXFLAGS) -o $@ $<
+bin/sort-libstdc++: $(SRC) | bin
+	g++ -O2 -Wall -Wextra -o $@ $<
 
-# libc++ (Clang 23)
-bin/sort-clang: $(SRC) | bin
-	$(CXX_CLANG) $(CXXFLAGS) -stdlib=libc++ -o $@ $<
+bin/sort-libc++: $(SRC) | bin
+	clang++-23 -O2 -Wall -Wextra -stdlib=libc++ -o $@ $<
 
 bin:
 	mkdir -p bin
