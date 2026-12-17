@@ -3,6 +3,7 @@ SHELL := /bin/bash
 CXX_LIBSTDCXX = g++
 CXX_LIBCXX    = clang++-23 -stdlib=libc++
 CXXFLAGS      = -O2 -Wall -Wextra
+PYTHON        = python3
 
 SRC  = src/sort.cpp
 DATA = data/random.txt data/evil-libstdc++-16.txt data/evil-libc++-23.txt
@@ -21,7 +22,7 @@ bin:
 
 # Generate all sort inputs into data/ (one run produces all three files).
 $(DATA) &: src/generate.py
-	python3 src/generate.py
+	$(PYTHON) src/generate.py
 
 data: $(DATA)
 
