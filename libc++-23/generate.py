@@ -42,9 +42,9 @@ so the sort is honest; only the input is adversarial.
 """
 
 PATH = "input.txt"
-LINES = 1_000_000
-LENGTH = 1_000_000   # length of the two identical long strings
-LOG2 = 19            # floor(log2(LINES)): 2**19 = 524288 <= 1_000_000 < 2**20
+LINES = 2_499_000
+LENGTH = 2_499_000   # length of the two identical long strings
+LOG2 = 21            # floor(log2(LINES))
 
 _LONG = -2           # payload tokens: _LONG < _BULK < any batch (k >= 1)
 _BULK = -1
