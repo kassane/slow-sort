@@ -1,61 +1,164 @@
-# slow-sort
+# Adversarial inputs for C++'s `std::sort`
 
-Bad inputs for standard-library sorting routines.
+How long should it take to sort 10 MB of strings lexicographically on one CPU? A
+second or two, you would expect — and usually you would be right. This repository
+builds 10 MB text files that each look utterly ordinary, yet make C++'s
+`std::sort` take **minutes** instead.
 
-## Sorting a file
+## The data
 
-`data/random.txt` holds 2.5 million lines, each made of 3 random lowercase
-letters. That comes to 10 MB. The Unix `sort` command sorts it in about half a
-second:
+Generate all the input files into `data/`:
 
 ```
-$ time sort data/random.txt > /dev/null
-real    0m0.522s
+$ make data
 ```
 
-## Sorting it with `std::sort`
+`data/random.txt` is the baseline: 2.5 million lines, each three random
+lowercase letters. That is exactly 10 MB.
 
-[`src/sort.cpp`](src/sort.cpp) does the same job in C++: it reads the lines into
-a `std::vector<std::string>`, calls `std::sort`, and prints the result. The
-comparison is the ordinary `<` on strings.
+```
+$ wc -lc data/random.txt
+ 2500000 10000000 data/random.txt
+$ head -n 3 data/random.txt
+kav
+hjf
+oed
+```
 
-Built with `g++` 16 (libstdc++) and with `clang++` 23 (libc++), it is about as
-fast as `sort` on the random file:
+The Unix `sort` command orders it in about two seconds on my computer
+(`--parallel=1` keeps it on one CPU; by default it would spread the work across
+cores):
 
-| Compiler / standard library | `random.txt` |
-| --------------------------- | -----------: |
-| `g++` 16 / libstdc++        |       0.62 s |
-| `clang++` 23 / libc++       |       0.73 s |
+```
+$ time sort --parallel=1 data/random.txt > /dev/null
 
-## The bad inputs
+real    0m1.856s
+user    0m1.784s
+sys     0m0.071s
+```
 
-Each standard library gets its own input file, made by
-[`src/generate.py`](src/generate.py). Like `random.txt`, each file is exactly
-10 MB, with about 2.5 million lines. Each one is ordinary text. The comparison
-is still the ordinary string `<`, and only the order and content of the lines
-were chosen to be bad.
+## In C++
 
-| Compiler / standard library | `random.txt` | Its bad input                           |
-| --------------------------- | -----------: | --------------------------------------: |
-| `g++` 16 / libstdc++        |       0.62 s | 2 min 53 s (`evil-libstdc++-16.txt`)    |
-| `clang++` 23 / libc++       |       0.73 s | 4 min 29 s (`evil-libc++-23.txt`)       |
+Let's implement the same thing in C++ with `std::sort`. [`src/sort.cpp`](src/sort.cpp)
+reads the lines into a vector, sorts them, and prints them back out.
 
-The same files are nothing special for the Unix `sort` command, which handles
-each one in under 0.2 seconds.
+```cpp
+// Reads lines from stdin, sorts them with std::sort, writes them to stdout.
+#include <algorithm>
+#include <iostream>
+#include <string>
+#include <vector>
 
-## Rust
+int main() {
+    std::ios::sync_with_stdio(false);
+    std::vector<std::string> lines;
+    std::string line;
+    while (std::getline(std::cin, line)) {
+        lines.push_back(std::move(line));
+    }
 
-[`src/sort.rs`](src/sort.rs) does the same with Rust's `sort_unstable` (Rust
-1.100). Its file, `evil-rust-1.100.txt`, slows it down only a little: 0.62 s
-against 0.47 s on `random.txt`. The approach that works on both C++ libraries
-does not carry over, for reasons explained in `src/generate.py`.
+    std::sort(lines.begin(), lines.end());
+
+    for (const std::string& s : lines) {
+        std::cout << s << '\n';
+    }
+}
+```
+
+Compile it with GCC (using libstdc++) and with Clang (using libc++):
+
+```
+$ g++-16 -O2 -Wall -Wextra -o bin/sort-libstdc++ src/sort.cpp
+$ clang++-23 -stdlib=libc++ -O2 -Wall -Wextra -o bin/sort-libc++ src/sort.cpp
+```
+
+On the random file, both libraries are even faster than `sort` was:
+
+```
+$ time ./bin/sort-libstdc++ < data/random.txt > /dev/null
+
+real    0m0.597s
+user    0m0.512s
+sys     0m0.085s
+
+$ time ./bin/sort-libc++ < data/random.txt > /dev/null
+
+real    0m0.755s
+user    0m0.648s
+sys     0m0.107s
+```
+
+## GCC / libstdc++
+
+`data/evil-libstdc++-16.txt` is another 10 MB file, with about the same number
+of lines of short text:
+
+```
+$ wc -lc data/evil-libstdc++-16.txt
+ 2500023 10000000 data/evil-libstdc++-16.txt
+```
+
+GNU `sort` orders it in a fraction of a second, even faster than the random one:
+
+```
+$ time sort --parallel=1 data/evil-libstdc++-16.txt > /dev/null
+
+real    0m0.331s
+user    0m0.264s
+sys     0m0.066s
+```
+
+But libstdc++'s `std::sort` takes **over three minutes**:
+
+```
+$ time ./bin/sort-libstdc++ < data/evil-libstdc++-16.txt > /dev/null
+
+real    3m13.370s
+user    3m13.145s
+sys     0m0.135s
+```
+
+## Clang / libc++
+
+`data/evil-libc++-23.txt` is the corresponding 10 MB file for libc++:
+
+```
+$ wc -lc data/evil-libc++-23.txt
+ 2500096 10000000 data/evil-libc++-23.txt
+```
+
+Again `sort` shrugs it off:
+
+```
+$ time sort --parallel=1 data/evil-libc++-23.txt > /dev/null
+
+real    0m0.331s
+user    0m0.268s
+sys     0m0.063s
+```
+
+And again `std::sort` grinds, this time for **over four and a half minutes**:
+
+```
+$ time ./bin/sort-libc++ < data/evil-libc++-23.txt > /dev/null
+
+real    4m37.624s
+user    4m37.523s
+sys     0m0.057s
+```
 
 ## Running it
 
 ```
-make data   # generate the four 10 MB files into data/
-make        # build the three sorters into bin/
-make time   # time each sorter on random.txt and on its own bad input
+make data    # generate the input files into data/
+make         # build the sorters into bin/
+make time    # time each sorter on random.txt and on its own evil input
 ```
 
-The C++ timings above take several minutes each.
+`make time` runs the slow cases, so it takes several minutes; `make
+time-libstdc++` and `make time-libc++` run one library each. `make clean`
+removes `bin/`.
+
+## License
+
+Released under the [`MIT LICENSE`](LICENSE).
