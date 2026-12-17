@@ -5,7 +5,7 @@ import string
 
 PATH = "input.txt"
 SEED = 12345
-LINES = 1_000_000
+LINES = 1_666_666
 LENGTH = 5
 
 
