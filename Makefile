@@ -4,8 +4,12 @@ CXXFLAGS      = -O2 -Wall -Wextra
 
 SRC = src/sort.cpp
 
-.PHONY: all clean
+.PHONY: all clean data
 all: bin/sort-libstdc++ bin/sort-libc++
+
+# Generate all sort inputs into data/.
+data:
+	python3 src/generate.py
 
 bin/sort-libstdc++: $(SRC) | bin
 	$(CXX_LIBSTDCXX) $(CXXFLAGS) -o $@ $<
