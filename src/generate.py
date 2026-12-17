@@ -5,19 +5,18 @@ Writes four files, each exactly FILE_SIZE bytes (run with `make data`):
 
   data/evil-libstdc++-16.txt  quadratic-time input for libstdc++ std::sort (g++)
   data/evil-libc++-23.txt     quadratic-time input for libc++ 23 std::sort (clang++)
-  data/evil-rust-1.100.txt    worst-case input for Rust 1.100 sort_unstable (ipnsort)
+  data/evil-rust-1.100.txt    quadratic-time input for Rust 1.100 sort_unstable (ipnsort)
   data/random.txt             a random baseline
 
 Each adversarial input forces the pinned standard-library sort into its
-introsort depth-limit's heapsort fallback, while the comparator stays an
-honest strict weak order over concrete strings; only the input is
-adversarial. For libstdc++ and libc++ this also makes the fallback itself
-run in O(n^2) time, via two equal long strings placed as adjacent heap
-leaves. That specific trick does not carry over to Rust's ipnsort -- its
-heapsort fallback uses a different (non-"Floyd") sift-down that bounds any
-fixed pair's comparisons to O(log n), not O(n) -- so evil-rust-1.100.txt
-only reaches the fallback deterministically; it is not quadratic. See the
-per-generator notes below for how each construction works.
+introsort depth-limit's heapsort fallback and then makes that fallback run
+in O(n^2) time, while the comparator stays an honest strict weak order over
+concrete strings; only the input is adversarial. libstdc++ and libc++ use a
+"Floyd" bottom-up heapsort, defeated by two equal long strings placed as
+adjacent heap leaves. Rust's ipnsort uses a top-down sift-down for which that
+trick only costs O(log n); it is instead defeated by a heap built backwards
+(by inverting pops) so a constant fraction of pops compare two long strings.
+See the per-generator notes below for how each construction works.
 """
 import os
 import random
@@ -38,11 +37,35 @@ def write_lines(name, lines):
         f.write("\n".join(lines) + "\n")
 
 
-def short_string(i):
-    """Two-char strings "ea", "eb", ...; monotonic in `i` (0-based) and all
-    greater than "b", so they sort above the payload. Shared by both adversaries
-    as their large steering / batch values."""
-    return chr(ord("e") + i // 26) + chr(ord("a") + i % 26)
+def short_string(idx, length, min_first, max_first):
+    """The `idx`-th (0-based) distinct lowercase string of `length` characters
+    whose first character lies in [min_first, max_first], ordered so that
+    idx < idx' iff short_string(idx, ...) sorts before short_string(idx', ...).
+
+    The first character is the most significant position (it ranges over
+    [min_first, max_first]); the remaining length-1 characters run over the
+    full "a".."z". Capacity is (max_first - min_first + 1) * 26**(length-1);
+    an idx beyond it trips the assert. Picking disjoint [min_first, max_first]
+    ranges for two uses makes every string of the higher range sort above every
+    string of the lower one, regardless of the trailing characters."""
+    nf = ord(max_first) - ord(min_first) + 1
+    rest = idx
+    chars = []
+    for _ in range(length - 1):
+        rest, r = divmod(rest, 26)
+        chars.append(chr(ord("a") + r))
+    assert rest < nf, "idx exceeds capacity for this length / first-char range"
+    chars.append(chr(ord(min_first) + rest))
+    return "".join(reversed(chars))
+
+
+def _min_length(count, nf):
+    """Smallest string length whose first-char range of width `nf` holds at
+    least `count` distinct strings (see short_string capacity)."""
+    length = 1
+    while nf * (26 ** (length - 1)) < count:
+        length += 1
+    return length
 
 
 def anti_heapsort_floyd(nbytes):
@@ -60,25 +83,15 @@ def anti_heapsort_floyd(nbytes):
     This specifically exploits the "Floyd" bottom-up heap-adjust used by
     libstdc++ and libc++ (unconditional sift to a leaf, then fix up on the
     way back), which lets the same pair of leaves be re-compared ~n times.
-    See `anti_heapsort_topdown` for the other kind of sift-down."""
+    Rust's ipnsort uses a plain top-down sift-down instead, for which this
+    trick only yields O(log n) comparisons; `gen_rust` attacks that heapsort
+    with an entirely different (reverse-pop) construction."""
     assert nbytes % 2 == 0, "nbytes must be even"
     n_bulk = nbytes // 4
     rest = nbytes - 2 * n_bulk              # bytes for the two longs (even)
     long_string = "a" * (rest // 2 - 1)     # each long occupies len+1 bytes (newline)
     assert len(long_string) >= 1, "nbytes too small"
     return ["b"] * n_bulk + [long_string, long_string]
-
-
-def anti_heapsort_topdown(nbytes):
-    """Placeholder for a heapsort-slow payload targeting a plain top-down
-    sift-down (one that stops as soon as the local heap invariant holds,
-    e.g. Rust ipnsort's `unstable::heapsort`), as opposed to the "Floyd"
-    bottom-up adjust `anti_heapsort_floyd` targets. No such construction is
-    known yet -- the Floyd trick doesn't transfer (empirically bounded to
-    O(log n) expensive comparisons regardless of placement). For now this
-    just delegates, so callers get a merely-correct (not quadratic) payload
-    rather than nothing."""
-    return anti_heapsort_floyd(nbytes)
 
 
 def main():
@@ -110,10 +123,10 @@ def gen_libstdcxx():
     R = 2 * depth_limit                    # exact peel budget: 2 per level
 
     # The two largest steering values (R, R+1 are the top two of R+2 values).
-    front = [short_string(R + 1), short_string(R)]
+    front = [short_string(R + 1, 2, "c", "z"), short_string(R, 2, "c", "z")]
     # Tail run of R large steering values: short_string(0) .. short_string(R-1),
     # so a[n-1] is the largest and they descend inward -- peeling two per level.
-    tail = [short_string(i) for i in range(R)]
+    tail = [short_string(i, 2, "c", "z") for i in range(R)]
 
     steering_bytes = sum(len(s) + 1 for s in front + tail)
     lines = front + anti_heapsort_floyd(FILE_SIZE - steering_bytes) + tail
@@ -209,7 +222,7 @@ def _build(payload, depth):
         left_ids = markers[0:pivot_pos]        # ids landing left, in final order
         # Pre-partition array for this level: batch value on the ninther slots,
         # the previous survivor placed so the partition reproduces it on the left.
-        batch = short_string(k - 1)            # batch k: increases outward, > "b"
+        batch = short_string(k - 1, 2, "c", "z")   # batch k: increases outward, > "b"
         a = [None] * length
         for p in positions:
             a[p] = batch
@@ -221,7 +234,7 @@ def _build(payload, depth):
 
 def gen_libcxx():
     depth = 2 * LOG2_N
-    steering_bytes = 9 * sum(len(short_string(i)) + 1 for i in range(depth))
+    steering_bytes = 9 * sum(len(short_string(i, 2, "c", "z")) + 1 for i in range(depth))
     lines = _build(anti_heapsort_floyd(FILE_SIZE - steering_bytes), depth)
 
     assert len(lines).bit_length() - 1 == LOG2_N, "line count outside LOG2_N range"
@@ -266,33 +279,39 @@ def gen_libcxx():
 # can ignore the equal-to-pivot side's (slow but irrelevant) fate entirely.
 #
 # After 2*floor(log2(n)) levels the depth limit hits 0 and the fallback
-# heapsorts the payload, exactly as above. Ordering: "aaa...a" < "b" < "ea" <
-# "eb" < ...
+# heapsorts the *payload* (the surviving less-than side) -- so the payload is
+# exactly what ipnsort's `unstable::heapsort` runs on. That is where the real
+# work is forced, and the payload is built to make that heapsort quadratic.
 #
-# Caveat -- this is NOT quadratic, unlike the two generators above: forcing
-# the heapsort fallback is only half the attack; the `anti_heapsort_floyd`
-# payload itself (bulk of "b" plus two identical long strings as the last
-# two leaves) is what makes libstdc++'s and libc++'s fallback quadratic, and
-# it does not transfer to ipnsort's `unstable::heapsort` (`anti_heapsort_topdown`
-# is just a placeholder delegating to it for now). Their fallbacks use the classic
-# "Floyd" bottom-up heap-adjust, which unconditionally walks every sift to a
-# leaf and fixes up on the way back; that lets a fixed pair of equal leaves
-# get re-compared on the order of n separate pops. ipnsort's `sift_down` is a
-# plain top-down sift that stops the instant the local heap invariant holds,
-# so the same pair of leaves (wherever placed -- leaves, depth 1, scattered,
-# all tried) interacts only O(log n) times total, confirmed empirically by
-# instrumenting a standalone copy of `sift_down`: doubling the input adds
-# exactly one more such comparison, not a constant fraction of n more. Total
-# work is bounded by O(n log n) comparisons times the cost of the single most
-# expensive one, and that product cannot exceed the input's own byte budget
-# by more than a log factor -- so this file is only mildly slower than random
-# data for ipnsort (observed ~2-3x, vs. 600x+ for the two C++ generators at
-# the same size), not asymptotically. It is included anyway because forcing
-# the fallback deterministically is itself the hard, reusable part, and
-# because it is still a genuine (if modest) worst case to measure against. A
-# true quadratic attack on ipnsort's heapsort fallback, if one exists, needs
-# a different mechanism than "a few expensive leaves".
+# The quadratic payload (unlike the two C++ generators, this really is
+# Theta(n) expensive comparisons). ipnsort's heapsort uses a plain top-down
+# `sift_down` that stops the instant the local heap invariant holds, so the
+# "two equal long leaves" trick of `anti_heapsort_floyd` only yields O(log n)
+# comparisons against it (a fixed pair meets only ~log n times). Instead we
+# place two long strings ("pebbles", the two minimum keys) as the children of
+# one node and drive the *extraction* phase so that a constant fraction of the
+# pops sink their sift down to that node -- each such pop makes `sift_down`
+# compare the node's two children, i.e. the two long strings, once. We build
+# the heap backwards by inverting pops (`_rust_heap_keys`): a short gadget of
+# 8 reverse-pops lands 3 future sift-stops on the pebble-parent, so forward
+# heapsort hits the long-long comparison on 3/8 of its pops -- Theta(n) of
+# them, each costing Theta(L) to compare the pebbles' shared prefix, for
+# Theta(n*L) total. With the file-size budget split so the n short lines and
+# the two length-L longs use comparable space, n*L is maximized at L ~= 3n.
+#
+# First characters keep the two halves and the pebbles totally ordered without
+# any reliance on the trailing characters: pebbles start with "a" (smallest),
+# the heapsort payload's short lines start within "b".."x", and the quicksort
+# steering batches start within "y".."z" (so every steering value exceeds every
+# payload value, forcing the payload onto the less-than side at every level).
 PSEUDO_MEDIAN_REC_THRESHOLD = 64
+
+# First-character ranges (disjoint, ordered): pebbles < payload shorts < steering.
+RUST_PAYLOAD_FIRST = ("b", "x")
+RUST_STEER_FIRST = ("y", "z")
+RUST_SHORT_LEN = 5          # short payload lines: 5 chars + newline = 6 bytes
+# Capacity of a 5-char line over first-char range "b".."x" is 23*26**4 ~= 10.7M
+# distinct strings, enough payload lines for files up to ~130 MB.
 
 
 def _median3_rec_leaves(start, n):
@@ -372,12 +391,14 @@ def _rust_level_length(prev_len):
     raise RuntimeError("pivot sample size did not converge")
 
 
-def _build_rust(payload, depth):
+def _build_rust(payload, depth, steer_len):
     """Reverse construction: starting from `payload` (the heapsort survivor),
     prepend `depth` batches of `_pivot_sample_positions`-many equal strings,
     each batch larger and inverting one forward partition, so forward ipnsort
     peels them off (plus the equal-to-pivot leftovers, which end up on the
-    irrelevant side -- see the module comment above) one level at a time."""
+    irrelevant side -- see the module comment above) one level at a time.
+    Batch (steering) values start within RUST_STEER_FIRST, above every payload
+    string, and increase outward."""
     survivors = list(payload)
     for k in range(1, depth + 1):
         prev_len = len(survivors)
@@ -392,7 +413,7 @@ def _build_rust(payload, depth):
         assert num_lt == prev_len, (k, length, num_lt, prev_len)
         left_ids = markers[0:num_lt]           # ids landing left, in final order
 
-        batch = short_string(k - 1)            # batch k: increases outward, > "b"
+        batch = short_string(k - 1, steer_len, *RUST_STEER_FIRST)  # increases outward
         a = [None] * length
         for p in positions:
             a[p] = batch
@@ -402,28 +423,126 @@ def _build_rust(payload, depth):
     return survivors
 
 
+def _rust_heap_keys(N):
+    """BUILD: a max-heap (array of the keys 0..N-1 in heap order) constructed
+    backwards by inverting ipnsort pops, so that forward `unstable::heapsort`
+    hits the pebble-parent -- the node whose two children are keys 0 and 1 --
+    on 3 of every 8 pops. Keys 0 and 1 are the two long "pebble" strings; the
+    sibling comparison of those two is the expensive long-long comparison.
+
+    1-indexed internally (index 0 unused). `pos` maps key -> index.
+    `_unpop(v)` grows the heap by one so one forward early-stopping pop sinks
+    its sift to node `v` and reproduces the current heap."""
+    H = [0] * (N + 2)
+    pos = {}
+    m = [0]
+
+    def setH(i, key):
+        H[i] = key
+        pos[key] = i
+
+    def unpop(v):
+        mm = m[0]
+        e = H[v]
+        u = v
+        while u > 1:                   # shift the root->v path down one slot
+            setH(u, H[u // 2])
+            u //= 2
+        setH(1, mm)                    # new global max key at the root
+        setH(mm + 1, e)                # evicted element -> new last leaf
+        m[0] = mm + 1
+
+    def pull(v):
+        if m[0] < N:
+            unpop(v)
+
+    setH(1, 1)                         # smallest heap: key 1 over key 0
+    setH(2, 0)
+    m[0] = 2
+    while m[0] < N:
+        x, y = pos[0], pos[1]
+        j = x // 2                     # candidate shared parent of the pebbles
+        if (x ^ y) == 1 and j % 4 == 0 and j >= 4 and max(x, y) == m[0]:
+            # one gadget period: 8 reverse-pops, 3 of them (the j's) future hits
+            for v in (j + 1, j, j + 2, j + 3, j, j):
+                pull(v)
+            pull(pos[0])               # lift pebble 0 to root, it falls back
+            pull(pos[1])               # lift pebble 1, re-pairing them one notch up
+        else:
+            # bootstrap: nudge the pebbles back to a sibling-aligned frontier
+            pull(pos[0])
+            if (pos[0] ^ pos[1]) != 1:
+                pull(pos[1])
+    return H[1:N + 1]                  # 0-indexed heap array of keys 0..N-1
+
+
+def _rust_steering(payload_len, depth, steer_len):
+    """(steering line count, steering byte count) for `depth` forcing levels
+    stacked on a payload of `payload_len` lines; each batch value is steer_len
+    chars + newline. Mirrors the sizes _build_rust will actually produce."""
+    length, lines = payload_len, 0
+    for _ in range(depth):
+        length, m = _rust_level_length(length)
+        lines += m
+    return lines, lines * (steer_len + 1)
+
+
 def gen_rust():
-    depth = 2 * LOG2_N
+    # Short payload lines are SHORT_LEN chars + newline; keys 0,1 are the two
+    # long "pebbles". Solve, by fixed point, for the payload line count N, the
+    # forcing depth, and the steering overhead so that: (a) depth exhausts the
+    # quicksort limit exactly onto the payload -- depth == 2*floor(log2(total
+    # lines)); (b) runtime ~ (3/8) N * L is maximized under the byte budget,
+    # i.e. the two longs together use about as many bytes as the short lines
+    # (L ~= 3N); and (c) the whole file is exactly FILE_SIZE bytes.
+    short_len = RUST_SHORT_LEN
+    short_bytes = short_len + 1
+    nf_steer = ord(RUST_STEER_FIRST[1]) - ord(RUST_STEER_FIRST[0]) + 1
 
-    # The batch size per level depends on the (slowly growing) slice length,
-    # which itself depends on how many steering bytes came before it, so
-    # solve for the payload budget by fixed point too.
-    steering_bytes = 0
-    for _ in range(10):
-        length = len(anti_heapsort_topdown(FILE_SIZE - steering_bytes))
-        new_steering_bytes = 0
-        for k in range(1, depth + 1):
-            length, m = _rust_level_length(length)
-            new_steering_bytes += m * (len(short_string(k - 1)) + 1)
-        if new_steering_bytes == steering_bytes:
+    N = FILE_SIZE // (2 * short_bytes)      # initial guess (longs ~ shorts)
+    depth = 2 * (N.bit_length() - 1)        # 2*floor(log2(N)); refined from total below
+    steer_lines = steer_bytes = 0
+    for _ in range(100):
+        steer_len = _min_length(depth, nf_steer)
+        steer_lines, steer_bytes = _rust_steering(N, depth, steer_len)
+        total = N + steer_lines
+        # depth must equal the forcing budget the real sort derives from the
+        # whole input (total lines), not from N -- the two can straddle a power
+        # of two, so drive depth from total.
+        new_depth = 2 * (total.bit_length() - 1)
+        # Budget: 2 longs + newlines + (N-2) short lines + steering == FILE_SIZE.
+        # With long bytes == short bytes (L ~= 3N) the file is ~ 2*short_bytes*N.
+        new_N = (FILE_SIZE - steer_bytes + short_bytes * 2 - 2) // (2 * short_bytes)
+        if new_N == N and new_depth == depth:
             break
-        steering_bytes = new_steering_bytes
+        N, depth = new_N, new_depth
     else:
-        raise RuntimeError("steering byte budget did not converge")
+        raise RuntimeError("rust budget did not converge")
 
-    lines = _build_rust(anti_heapsort_topdown(FILE_SIZE - steering_bytes), depth)
+    # Exact byte fit: the two pebbles absorb whatever bytes remain.
+    short_total = (N - 2) * short_bytes
+    long_chars = FILE_SIZE - 2 - short_total - steer_bytes   # p0+p1 (two newlines out)
+    assert long_chars > 2, "FILE_SIZE too small for the rust payload"
+    p0 = long_chars // 2
+    p1 = long_chars - p0
+    long0 = "a" * p0                 # key 0: smallest
+    long1 = "a" * (p1 - 1) + "b"     # key 1: distinct, > long0, still "a"-led < shorts
 
-    assert len(lines).bit_length() - 1 == LOG2_N, "line count outside LOG2_N range"
+    keys = _rust_heap_keys(N)
+    def key_str(k):
+        if k == 0:
+            return long0
+        if k == 1:
+            return long1
+        return short_string(k - 2, short_len, *RUST_PAYLOAD_FIRST)
+    payload = [key_str(k) for k in keys]
+
+    lines = _build_rust(payload, depth, steer_len)
+
+    total_bytes = sum(len(s) + 1 for s in lines)
+    assert total_bytes == FILE_SIZE, (total_bytes, FILE_SIZE)
+    assert len(lines).bit_length() - 1 == (N + steer_lines).bit_length() - 1
+    assert depth == 2 * ((len(lines)).bit_length() - 1), "depth must exhaust the limit"
     return lines
 
 
