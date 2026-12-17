@@ -6,6 +6,8 @@ CXXFLAGS      = -O2 -Wall -Wextra
 RUSTC         = rustc +1.100.1
 RUSTFLAGS     = -O
 PYTHON        = python3
+# wall-clock time, formatted as h:mm:ss
+TIME          = /usr/bin/time -f %E
 
 SRC  = src/sort.cpp
 DATA = data/random.txt data/evil-libstdc++-16.txt data/evil-libc++-23.txt data/evil-rust-1.100.txt
@@ -36,21 +38,21 @@ time: time-libstdc++ time-libc++ time-rust
 
 time-libstdc++: bin/sort-libstdc++ data/random.txt data/evil-libstdc++-16.txt
 	@echo "libstdc++ on random data:"
-	time ./bin/sort-libstdc++ < data/random.txt > /dev/null
+	$(TIME) ./bin/sort-libstdc++ < data/random.txt > /dev/null
 	@echo "libstdc++ on evil data:"
-	time ./bin/sort-libstdc++ < data/evil-libstdc++-16.txt > /dev/null
+	$(TIME) ./bin/sort-libstdc++ < data/evil-libstdc++-16.txt > /dev/null
 
 time-libc++: bin/sort-libc++ data/random.txt data/evil-libc++-23.txt
 	@echo "libc++ on random data:"
-	time ./bin/sort-libc++ < data/random.txt > /dev/null
+	$(TIME) ./bin/sort-libc++ < data/random.txt > /dev/null
 	@echo "libc++ on evil data:"
-	time ./bin/sort-libc++ < data/evil-libc++-23.txt > /dev/null
+	$(TIME) ./bin/sort-libc++ < data/evil-libc++-23.txt > /dev/null
 
 time-rust: bin/sort-rust data/random.txt data/evil-rust-1.100.txt
 	@echo "rust on random data:"
-	time ./bin/sort-rust < data/random.txt > /dev/null
+	$(TIME) ./bin/sort-rust < data/random.txt > /dev/null
 	@echo "rust on evil data:"
-	time ./bin/sort-rust < data/evil-rust-1.100.txt > /dev/null
+	$(TIME) ./bin/sort-rust < data/evil-rust-1.100.txt > /dev/null
 
 clean:
 	rm -rf bin data
