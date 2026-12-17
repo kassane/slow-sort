@@ -53,4 +53,4 @@ time-rust: bin/sort-rust data/random.txt data/evil-rust-1.100.txt
 	time ./bin/sort-rust < data/evil-rust-1.100.txt > /dev/null
 
 clean:
-	rm -rf bin
+	rm -rf bin data

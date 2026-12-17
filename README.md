@@ -1,7 +1,7 @@
 # C++ `std::sort` and Rust `sort_unstable` are quadratically slow on strings
 
 How long should it take to sort 10 MB of strings lexicographically on one CPU? A
-second or two, you would expect — and usually you would be right. This repository
+second or two, you would expect, and usually you would be right. This repository
 builds 10 MB text files that each look utterly ordinary, yet make the standard
 sorting routines crawl: **minutes** for C++'s `std::sort`, and **tens of
 seconds** for Rust's `sort_unstable`.
@@ -15,7 +15,8 @@ $ make data
 ```
 
 `data/random.txt` is the baseline: 2.5 million lines, each three random
-lowercase letters. That is exactly 10 MB.
+lowercase letters. That is exactly 10 MB, which here, and for every file
+below, means 10,000,000 bytes.
 
 ```
 $ wc -lc data/random.txt
@@ -33,9 +34,9 @@ cores):
 ```
 $ time sort --parallel=1 data/random.txt > /dev/null
 
-real    0m1.856s
-user    0m1.784s
-sys     0m0.071s
+real    0m1.883s
+user    0m1.818s
+sys     0m0.064s
 ```
 
 ## C++ implementation
@@ -75,8 +76,9 @@ $ clang++-23 -stdlib=libc++ -O2 -Wall -Wextra -o bin/sort-libc++ src/sort.cpp
 
 ## Rust implementation
 
-And the same in Rust with `[T]::sort_unstable` (the ipnsort algorithm).
-[`src/sort.rs`](src/sort.rs) reads the lines, sorts them, and prints them:
+And the same in Rust with `[T]::sort_unstable`, which we can use because sorting
+strings does not need a stable sort. [`src/sort.rs`](src/sort.rs) reads the
+lines, sorts them, and prints them:
 
 ```rust
 // Reads lines from stdin, sorts them with sort_unstable (ipnsort), writes them to stdout.
@@ -105,27 +107,27 @@ $ rustc +1.100.1 -O -o bin/sort-rust src/sort.rs
 
 ## Sorting the random file
 
-On the random file all three are quick — even faster than GNU `sort` was on one
+On the random file all three are quick, even faster than GNU `sort` was on one
 CPU:
 
 ```
 $ time ./bin/sort-libstdc++ < data/random.txt > /dev/null
 
-real    0m0.597s
-user    0m0.512s
-sys     0m0.085s
+real    0m0.606s
+user    0m0.519s
+sys     0m0.086s
 
 $ time ./bin/sort-libc++ < data/random.txt > /dev/null
 
-real    0m0.755s
-user    0m0.648s
-sys     0m0.107s
+real    0m0.725s
+user    0m0.627s
+sys     0m0.098s
 
 $ time ./bin/sort-rust < data/random.txt > /dev/null
 
-real    0m0.479s
-user    0m0.434s
-sys     0m0.045s
+real    0m0.610s
+user    0m0.541s
+sys     0m0.069s
 ```
 
 ## GCC / libstdc++
@@ -143,19 +145,19 @@ GNU `sort` orders it in a fraction of a second, even faster than the random one:
 ```
 $ time sort --parallel=1 data/evil-libstdc++-16.txt > /dev/null
 
-real    0m0.331s
-user    0m0.264s
-sys     0m0.066s
+real    0m0.306s
+user    0m0.235s
+sys     0m0.071s
 ```
 
-But libstdc++'s `std::sort` takes **over three minutes**:
+But libstdc++'s `std::sort` takes **nearly three minutes**:
 
 ```
 $ time ./bin/sort-libstdc++ < data/evil-libstdc++-16.txt > /dev/null
 
-real    3m13.370s
-user    3m13.145s
-sys     0m0.135s
+real    2m46.647s
+user    2m46.506s
+sys     0m0.095s
 ```
 
 ## Clang / libc++
@@ -172,19 +174,19 @@ Again `sort` shrugs it off:
 ```
 $ time sort --parallel=1 data/evil-libc++-23.txt > /dev/null
 
-real    0m0.331s
-user    0m0.268s
-sys     0m0.063s
+real    0m0.332s
+user    0m0.265s
+sys     0m0.067s
 ```
 
-And again `std::sort` grinds, this time for **over four and a half minutes**:
+And again `std::sort` grinds, this time for **over four minutes**:
 
 ```
 $ time ./bin/sort-libc++ < data/evil-libc++-23.txt > /dev/null
 
-real    4m37.624s
-user    4m37.523s
-sys     0m0.057s
+real    4m13.525s
+user    4m13.402s
+sys     0m0.052s
 ```
 
 ## Rust / `sort_unstable`
@@ -197,9 +199,9 @@ $ wc -lc data/evil-rust-1.100.txt
   854110 10000000 data/evil-rust-1.100.txt
 $ time sort --parallel=1 data/evil-rust-1.100.txt > /dev/null
 
-real    0m0.575s
-user    0m0.553s
-sys     0m0.021s
+real    0m0.561s
+user    0m0.532s
+sys     0m0.029s
 ```
 
 `sort_unstable`, though, takes **over half a minute**:
@@ -207,16 +209,12 @@ sys     0m0.021s
 ```
 $ time ./bin/sort-rust < data/evil-rust-1.100.txt > /dev/null
 
-real    0m40.402s
-user    0m40.370s
-sys     0m0.024s
+real    0m39.997s
+user    0m39.967s
+sys     0m0.021s
 ```
 
-The slowdown here is ~80× rather than the C++ libraries' hundreds, because this
-input spends its quadratic budget inside fast SIMD string comparison rather than
-in the sort's own bookkeeping — but it is the same `O(n²)` story.
-
-## Running it
+## How to reproduce
 
 ```
 make data    # generate the input files into data/
@@ -226,7 +224,7 @@ make time    # time each sorter on random.txt and on its own evil input
 
 `make time` runs the slow cases, so it takes several minutes; `make
 time-libstdc++`, `make time-libc++` and `make time-rust` run one sorter each.
-`make clean` removes `bin/`.
+`make clean` removes `bin/` and `data/`.
 
 ## License
 
