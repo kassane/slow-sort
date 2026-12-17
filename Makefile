@@ -8,7 +8,7 @@ RUSTFLAGS     = -O
 PYTHON        = python3
 
 SRC  = src/sort.cpp
-DATA = data/random.txt data/evil-libstdc++-16.txt data/evil-libc++-23.txt
+DATA = data/random.txt data/evil-libstdc++-16.txt data/evil-libc++-23.txt data/evil-rust-1.100.txt
 
 .PHONY: all clean data time time-libstdc++ time-libc++ time-rust
 all: bin/sort-libstdc++ bin/sort-libc++ bin/sort-rust
@@ -46,9 +46,11 @@ time-libc++: bin/sort-libc++ data/random.txt data/evil-libc++-23.txt
 	@echo "libc++ on evil data:"
 	time ./bin/sort-libc++ < data/evil-libc++-23.txt > /dev/null
 
-time-rust: bin/sort-rust data/random.txt
+time-rust: bin/sort-rust data/random.txt data/evil-rust-1.100.txt
 	@echo "rust on random data:"
 	time ./bin/sort-rust < data/random.txt > /dev/null
+	@echo "rust on evil data:"
+	time ./bin/sort-rust < data/evil-rust-1.100.txt > /dev/null
 
 clean:
 	rm -rf bin
