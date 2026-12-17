@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Write a random input file: 1,000,000 lines of 5 random letters a-z (6 MB)."""
+"""Write a random input file: 1,666,666 lines of 5 random letters a-z (10 MB)."""
 import random
 import string
 
