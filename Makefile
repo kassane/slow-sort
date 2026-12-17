@@ -1,3 +1,5 @@
+CXX_LIBSTDCXX = g++
+CXX_LIBCXX    = clang++-23
 
 SRC = src/sort.cpp
 
@@ -5,10 +7,10 @@ SRC = src/sort.cpp
 all: bin/sort-libstdc++ bin/sort-libc++
 
 bin/sort-libstdc++: $(SRC) | bin
-	g++ -O2 -Wall -Wextra -o $@ $<
+	$(CXX_LIBSTDCXX) -O2 -Wall -Wextra -o $@ $<
 
 bin/sort-libc++: $(SRC) | bin
-	clang++-23 -O2 -Wall -Wextra -stdlib=libc++ -o $@ $<
+	$(CXX_LIBCXX) -O2 -Wall -Wextra -stdlib=libc++ -o $@ $<
 
 bin:
 	mkdir -p bin
