@@ -30,11 +30,10 @@ def write_lines(name, lines):
         f.write("\n")
 
 
-def steer(rank):
-    """Two-char steering strings "ea", "eb", ...; monotonic in `rank` and all
+def short_string(i):
+    """Two-char strings "ea", "eb", ...; monotonic in `i` (0-based) and all
     greater than "b", so they sort above the payload. Shared by both adversaries
     as their large steering / batch values."""
-    i = rank - 1                           # larger rank -> lexicographically larger
     return chr(ord("e") + i // 26) + chr(ord("a") + i % 26)
 
 
@@ -86,26 +85,21 @@ def gen_libstdcxx():
 
     depth_limit = 2 * LIBSTDCXX_LOG2
     R = 2 * depth_limit                    # exact peel budget: 2 per level
-    T = R + 2                              # number of distinct steering values
-    if n < R + 4:
-        raise SystemExit("LIBSTDCXX_LINES too small for this construction")
+    assert n >= R + 4, "LIBSTDCXX_LINES too small for this construction"
 
     long_string = "a" * length
-    a = [None] * n
-    # Two largest at the front.
-    a[0] = steer(T)
-    a[1] = steer(T - 1)
-    # Tail run: a[n-1] largest of the run, descending as the index decreases.
-    for j in range(R):
-        a[n - 1 - j] = steer(T - 2 - j)
-    # Payload in the middle: bulk "b", with the two long strings as its last
-    # two entries (right-most leaves of the surviving heap).
-    mid_end = n - R
-    for i in range(2, mid_end):
-        a[i] = "b"
-    a[mid_end - 2] = long_string
-    a[mid_end - 1] = long_string
-    return a
+
+    # The two largest steering values (R and R+1 are the top two of R+2 values).
+    front = [short_string(R + 1), short_string(R)]
+    # Payload: bulk "b" with the two identical longs as its last two entries
+    # (the right-most leaves of the surviving heap).
+    payload = ["b"] * (n - R - 4) + [long_string, long_string]
+    # Tail run of R large steering values: short_string(0) .. short_string(R-1),
+    # so a[n-1] is the largest and they descend inward -- the median-of-3 peels
+    # two per level.
+    tail = [short_string(i) for i in range(R)]
+
+    return front + payload + tail
 
 
 # ---------------------------------------------------------------------------
@@ -216,8 +210,7 @@ def _build(m, depth):
 def gen_libcxx():
     depth = 2 * LIBCXX_LOG2
     m = LIBCXX_LINES - 9 * depth
-    if m < 24:
-        raise SystemExit("LIBCXX_LINES too small for %d batches" % depth)
+    assert m >= 24, "LIBCXX_LINES too small for %d batches" % depth
     tokens = _build(m, depth)
 
     long_string = "a" * LIBCXX_LENGTH
@@ -227,7 +220,7 @@ def gen_libcxx():
             return long_string
         if t == _BULK:
             return "b"
-        return steer(t)                        # batch k -> "ea", "eb", ... > "b"
+        return short_string(t - 1)             # batch k -> "ea", "eb", ... > "b"
 
     return [text(t) for t in tokens]
 
