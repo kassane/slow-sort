@@ -25,7 +25,7 @@ import string
 
 DATA_DIR = "data"
 FILE_SIZE = 10_000_000          # bytes; exact size of every generated file (divisible by 8)
-LOG2_N = 21                     # floor(log2(line count)); anti_heapsort yields ~FILE_SIZE/4 lines
+LOG2_N = 21                     # floor(log2(line count)); anti_heapsort_floyd yields ~FILE_SIZE/4 lines
 
 
 # ===========================================================================
@@ -45,7 +45,7 @@ def short_string(i):
     return chr(ord("e") + i // 26) + chr(ord("a") + i % 26)
 
 
-def anti_heapsort(nbytes):
+def anti_heapsort_floyd(nbytes):
     """Return `nbytes` bytes of heapsort-slow payload: a bulk of "b" followed by
     two identical long "a...a" strings as the last two entries. The two longs are
     the unique minimum and start as the last two array slots (leaves); within the
@@ -55,13 +55,30 @@ def anti_heapsort(nbytes):
     down-sift compares the two longs against each other, ~(bulk size) times at
     O(length) per comparison. The byte budget is split evenly between the bulk
     (which sets the number of expensive comparisons) and the long length (their
-    cost), maximizing the product. `nbytes` must be even."""
+    cost), maximizing the product. `nbytes` must be even.
+
+    This specifically exploits the "Floyd" bottom-up heap-adjust used by
+    libstdc++ and libc++ (unconditional sift to a leaf, then fix up on the
+    way back), which lets the same pair of leaves be re-compared ~n times.
+    See `anti_heapsort_topdown` for the other kind of sift-down."""
     assert nbytes % 2 == 0, "nbytes must be even"
     n_bulk = nbytes // 4
     rest = nbytes - 2 * n_bulk              # bytes for the two longs (even)
     long_string = "a" * (rest // 2 - 1)     # each long occupies len+1 bytes (newline)
     assert len(long_string) >= 1, "nbytes too small"
     return ["b"] * n_bulk + [long_string, long_string]
+
+
+def anti_heapsort_topdown(nbytes):
+    """Placeholder for a heapsort-slow payload targeting a plain top-down
+    sift-down (one that stops as soon as the local heap invariant holds,
+    e.g. Rust ipnsort's `unstable::heapsort`), as opposed to the "Floyd"
+    bottom-up adjust `anti_heapsort_floyd` targets. No such construction is
+    known yet -- the Floyd trick doesn't transfer (empirically bounded to
+    O(log n) expensive comparisons regardless of placement). For now this
+    just delegates, so callers get a merely-correct (not quadratic) payload
+    rather than nothing."""
+    return anti_heapsort_floyd(nbytes)
 
 
 def main():
@@ -99,7 +116,7 @@ def gen_libstdcxx():
     tail = [short_string(i) for i in range(R)]
 
     steering_bytes = sum(len(s) + 1 for s in front + tail)
-    lines = front + anti_heapsort(FILE_SIZE - steering_bytes) + tail
+    lines = front + anti_heapsort_floyd(FILE_SIZE - steering_bytes) + tail
 
     assert len(lines).bit_length() - 1 == LOG2_N, "line count outside LOG2_N range"
     return lines
@@ -115,7 +132,7 @@ def gen_libstdcxx():
 # Again the comparison count is O(n log n), so the lever is comparison cost.
 #
 # Strategy: force the depth limit, then let the heapsort fallback run on the
-# anti_heapsort payload. Driving the ninther to the depth limit is the hard
+# anti_heapsort_floyd payload. Driving the ninther to the depth limit is the hard
 # part, so we build the input *in reverse*, inverting one partition per level:
 #
 #   * Each batch is 9 EQUAL strings, all larger than everything added so far
@@ -205,7 +222,7 @@ def _build(payload, depth):
 def gen_libcxx():
     depth = 2 * LOG2_N
     steering_bytes = 9 * sum(len(short_string(i)) + 1 for i in range(depth))
-    lines = _build(anti_heapsort(FILE_SIZE - steering_bytes), depth)
+    lines = _build(anti_heapsort_floyd(FILE_SIZE - steering_bytes), depth)
 
     assert len(lines).bit_length() - 1 == LOG2_N, "line count outside LOG2_N range"
     return lines
@@ -253,10 +270,11 @@ def gen_libcxx():
 # "eb" < ...
 #
 # Caveat -- this is NOT quadratic, unlike the two generators above: forcing
-# the heapsort fallback is only half the attack; the `anti_heapsort` payload
-# itself (bulk of "b" plus two identical long strings as the last two leaves)
-# is what makes libstdc++'s and libc++'s fallback quadratic, and it does not
-# transfer to ipnsort's `unstable::heapsort`. Their fallbacks use the classic
+# the heapsort fallback is only half the attack; the `anti_heapsort_floyd`
+# payload itself (bulk of "b" plus two identical long strings as the last
+# two leaves) is what makes libstdc++'s and libc++'s fallback quadratic, and
+# it does not transfer to ipnsort's `unstable::heapsort` (`anti_heapsort_topdown`
+# is just a placeholder delegating to it for now). Their fallbacks use the classic
 # "Floyd" bottom-up heap-adjust, which unconditionally walks every sift to a
 # leaf and fixes up on the way back; that lets a fixed pair of equal leaves
 # get re-compared on the order of n separate pops. ipnsort's `sift_down` is a
@@ -392,7 +410,7 @@ def gen_rust():
     # solve for the payload budget by fixed point too.
     steering_bytes = 0
     for _ in range(10):
-        length = len(anti_heapsort(FILE_SIZE - steering_bytes))
+        length = len(anti_heapsort_topdown(FILE_SIZE - steering_bytes))
         new_steering_bytes = 0
         for k in range(1, depth + 1):
             length, m = _rust_level_length(length)
@@ -403,7 +421,7 @@ def gen_rust():
     else:
         raise RuntimeError("steering byte budget did not converge")
 
-    lines = _build_rust(anti_heapsort(FILE_SIZE - steering_bytes), depth)
+    lines = _build_rust(anti_heapsort_topdown(FILE_SIZE - steering_bytes), depth)
 
     assert len(lines).bit_length() - 1 == LOG2_N, "line count outside LOG2_N range"
     return lines
