@@ -30,7 +30,7 @@ leaves of the heap). They are the unique minimum, so sort_heap's down-sifts
 compare them against each other ~n times, each comparison costing O(LENGTH).
 
 Ordering is a genuine strict weak order over concrete strings:
-    "aaa...a" (LENGTH) < "b" < "c000001" < "c000002" < ...
+    "aaa...a" (LENGTH) < "b" < "ea" < "eb" < ...
 so the sort is honest; only the input is adversarial.
 """
 
@@ -51,8 +51,9 @@ def main():
     if n < R + 4:
         raise SystemExit("n too small for this construction")
 
-    def steer(rank):                       # 'c...' > "b" > long; ordered by rank
-        return "c%06d" % rank
+    def steer(rank):                       # two-char "ea","eb",...; all > "b"
+        i = rank - 1                        # larger rank -> lexicographically larger
+        return chr(ord("e") + i // 26) + chr(ord("a") + i % 26)
 
     long_string = "a" * length
     a = [None] * n
