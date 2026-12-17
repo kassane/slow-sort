@@ -18,7 +18,7 @@ import string
 
 DATA_DIR = "data"
 FILE_SIZE = 10_000_000          # bytes; exact size of every generated file (divisible by 8)
-LOG2_N = 21                     # floor(log2(line count)); both adversaries land ~FILE_SIZE/4 lines
+LOG2_N = 21                     # floor(log2(line count)); anti_heapsort yields ~FILE_SIZE/4 lines
 
 
 # ===========================================================================
