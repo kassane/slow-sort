@@ -109,10 +109,10 @@ def _solve_cxx_log2n(total_lines):
 
 
 def main():
+    write_lines("random.txt", gen_random())
     write_lines("evil-libstdc++-16.txt", gen_libstdcxx())
     write_lines("evil-libc++-23.txt", gen_libcxx())
     write_lines("evil-rust-1.100.txt", gen_rust())
-    write_lines("random.txt", gen_random())
 
 
 # ---------------------------------------------------------------------------
