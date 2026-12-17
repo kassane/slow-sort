@@ -1,10 +1,21 @@
-# C++ `std::sort` and Rust `sort_unstable` are quadratically slow on strings
+# GCC and Clang `sort<string>`, and Rust `[String]::sort_unstable`, are quadratically slow
 
 How long should it take to sort 10 MB of strings lexicographically on one CPU? A
 second or two, you would expect, and usually you would be right. This repository
 builds 10 MB text files that each look utterly ordinary, yet make the standard
-sorting routines crawl: **minutes** for C++'s `std::sort`, and **tens of
-seconds** for Rust's `sort_unstable`.
+sorting routines crawl: **minutes** for GCC's and Clang's `sort<string>`, and
+**tens of seconds** for Rust's `[String]::sort_unstable`.
+
+## Summary
+
+Sorting a 10 MB file on a single CPU on my computer (details below):
+
+| Sorter | Time |
+| --- | --- |
+| GNU `sort` | 1.9 s |
+| libstdc++ `sort<string>` | 2 min 47 s |
+| libc++ `sort<string>` | 4 min 14 s |
+| Rust `[String]::sort_unstable` | 40 s |
 
 ## The data
 
