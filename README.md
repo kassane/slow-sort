@@ -1,10 +1,10 @@
-# GCC and Clang `sort<string>`, and Rust `[String]::sort_unstable`, are quadratically slow
+# GCC, Clang and Rust string sorting is quadratically slow
 
 How long should it take to sort 10 MB of strings lexicographically on one CPU? You
 would expect a second or two, and usually you would be right. This repository
 builds 10 MB text files that each look utterly ordinary, yet make the standard
-sorting routines crawl: **minutes** for GCC's and Clang's `sort<string>`, and
-**tens of seconds** for Rust's `[String]::sort_unstable`.
+sorting routines crawl: **minutes** for GCC's and Clang's `std::sort`, and
+**tens of seconds** for Rust's `sort_unstable`.
 
 ## Summary
 
@@ -14,9 +14,9 @@ On my computer, sorting a specially prepared 10 MB file on a single CPU
 | Sorter | Time |
 | --- | --- |
 | GNU `sort` | 1.9 s |
-| libstdc++ `sort<string>` | 2 min 47 s |
-| libc++ `sort<string>` | 4 min 14 s |
-| Rust `[String]::sort_unstable` | 40 s |
+| libstdc++ `std::sort` | 2 min 47 s |
+| libc++ `std::sort` | 4 min 14 s |
+| Rust `sort_unstable` | 40 s |
 
 ## The data
 
@@ -53,7 +53,7 @@ sys     0m0.064s
 
 ## C++ implementation
 
-Let's sort the same way in C++ with `sort<string>`. [`src/sort.cpp`](src/sort.cpp)
+Let's sort the same way in C++ with `std::sort`. [`src/sort.cpp`](src/sort.cpp)
 reads the lines into a vector, sorts them, and prints them back out.
 
 ```cpp
@@ -88,7 +88,7 @@ $ clang++-23 -stdlib=libc++ -O2 -Wall -Wextra -o bin/sort-libc++ src/sort.cpp
 
 ## Rust implementation
 
-And the same in Rust with `[String]::sort_unstable`, which we can use because sorting
+And the same in Rust with `sort_unstable`, which we can use because sorting
 strings does not need a stable sort. [`src/sort.rs`](src/sort.rs) reads the
 lines, sorts them, and prints them:
 
@@ -162,7 +162,7 @@ user    0m0.235s
 sys     0m0.071s
 ```
 
-But libstdc++'s `sort<string>` takes **nearly three minutes**:
+But libstdc++'s `std::sort` takes **nearly three minutes**:
 
 ```
 $ time ./bin/sort-libstdc++ < data/evil-libstdc++-16.txt > /dev/null
@@ -191,7 +191,7 @@ user    0m0.265s
 sys     0m0.067s
 ```
 
-And again `sort<string>` grinds, this time for **over four minutes**:
+And again `std::sort` grinds, this time for **over four minutes**:
 
 ```
 $ time ./bin/sort-libc++ < data/evil-libc++-23.txt > /dev/null
@@ -201,7 +201,7 @@ user    4m13.402s
 sys     0m0.052s
 ```
 
-## Rust / `[String]::sort_unstable`
+## Rust / `sort_unstable`
 
 `data/evil-rust-1.100.txt` is the 10 MB file for Rust. It has fewer, more varied
 lines, but GNU `sort` still handles it in well under a second:
@@ -216,7 +216,7 @@ user    0m0.532s
 sys     0m0.029s
 ```
 
-`[String]::sort_unstable`, though, takes **over half a minute**:
+`sort_unstable`, though, takes **over half a minute**:
 
 ```
 $ time ./bin/sort-rust < data/evil-rust-1.100.txt > /dev/null
