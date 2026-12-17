@@ -1,9 +1,9 @@
 SHELL := /bin/bash
 
-CXX_LIBSTDCXX = g++
+CXX_LIBSTDCXX = g++-16
 CXX_LIBCXX    = clang++-23 -stdlib=libc++
 CXXFLAGS      = -O2 -Wall -Wextra
-RUSTC         = rustc
+RUSTC         = rustc +1.100.1
 RUSTFLAGS     = -O
 PYTHON        = python3
 
