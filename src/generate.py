@@ -19,11 +19,29 @@ import string
 DATA_DIR = "data"
 
 
+# ===========================================================================
+# Common
+# ===========================================================================
+
 def write_lines(name, lines):
     os.makedirs(DATA_DIR, exist_ok=True)
     with open(os.path.join(DATA_DIR, name), "w") as f:
         f.write("\n".join(lines))
         f.write("\n")
+
+
+def steer(rank):
+    """Two-char steering strings "ea", "eb", ...; monotonic in `rank` and all
+    greater than "b", so they sort above the payload. Shared by both adversaries
+    as their large steering / batch values."""
+    i = rank - 1                           # larger rank -> lexicographically larger
+    return chr(ord("e") + i // 26) + chr(ord("a") + i % 26)
+
+
+def main():
+    write_lines("evil-libstdc++-16.txt", gen_libstdcxx())
+    write_lines("evil-libc++-23.txt", gen_libcxx())
+    write_lines("random.txt", gen_random())
 
 
 # ---------------------------------------------------------------------------
@@ -72,10 +90,6 @@ def gen_libstdcxx():
     if n < R + 4:
         raise SystemExit("LIBSTDCXX_LINES too small for this construction")
 
-    def steer(rank):                       # two-char "ea","eb",...; all > "b"
-        i = rank - 1                        # larger rank -> lexicographically larger
-        return chr(ord("e") + i // 26) + chr(ord("a") + i % 26)
-
     long_string = "a" * length
     a = [None] * n
     # Two largest at the front.
@@ -123,7 +137,7 @@ def gen_libstdcxx():
 #     partition stays "not already partitioned" so the fast path never fires.
 #
 # After 2*floor(log2(n)) batches the depth hits 0 and the fallback heapsorts the
-# payload. Ordering: "aaa...a" (LENGTH) < "b" < "c001" < "c002" < ...
+# payload. Ordering: "aaa...a" (LENGTH) < "b" < "ea" < "eb" < ...
 LIBCXX_LINES = 2_499_000
 LIBCXX_LENGTH = 2_499_000      # length of the two identical long strings
 LIBCXX_LOG2 = 21               # floor(log2(LINES))
@@ -213,7 +227,7 @@ def gen_libcxx():
             return long_string
         if t == _BULK:
             return "b"
-        return "c%03d" % t                     # batch k -> "c001", "c002", ... > "b"
+        return steer(t)                        # batch k -> "ea", "eb", ... > "b"
 
     return [text(t) for t in tokens]
 
@@ -232,11 +246,9 @@ def gen_random():
     return ["".join(rng.choices(letters, k=RANDOM_LENGTH)) for _ in range(RANDOM_LINES)]
 
 
-def main():
-    write_lines("evil-libstdc++-16.txt", gen_libstdcxx())
-    write_lines("evil-libc++-23.txt", gen_libcxx())
-    write_lines("random.txt", gen_random())
-
+# ===========================================================================
+# Entry point
+# ===========================================================================
 
 if __name__ == "__main__":
     main()
