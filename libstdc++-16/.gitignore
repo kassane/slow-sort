@@ -1,2 +1,3 @@
 input.txt
-sort
+sort_heap
+sort_std
