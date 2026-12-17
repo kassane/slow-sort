@@ -428,10 +428,11 @@ def gen_rust():
 
 
 # ---------------------------------------------------------------------------
-# random baseline : FILE_SIZE/8 lines of 7 random letters a-z
+# random baseline : FILE_SIZE/4 lines of 3 random letters a-z
 # ---------------------------------------------------------------------------
 RANDOM_SEED = 12345
-RANDOM_LENGTH = 7               # 7 letters + newline = 8 bytes/line, so FILE_SIZE/8 lines
+RANDOM_LENGTH = 3               # 3 letters + newline = 4 bytes/line, so FILE_SIZE/4 lines,
+                                 # matching the line count of the other generators above
 
 
 def gen_random():
