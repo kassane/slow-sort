@@ -28,25 +28,24 @@ The surviving block is the heapsort-slow payload: a bulk of "b" with two
 identical long "aaa...a" strings as its last two entries (the right-most
 leaves of the heap). They are the unique minimum, so sort_heap's down-sifts
 compare them against each other ~n times, each comparison costing O(LENGTH).
-(See generate_slow.py for the heapsort-only version.)
 
 Ordering is a genuine strict weak order over concrete strings:
     "aaa...a" (LENGTH) < "b" < "c000001" < "c000002" < ...
 so the sort is honest; only the input is adversarial.
 """
-import math
-import sys
 
+PATH = "input.txt"
 LINES = 1_000_000
 LENGTH = 1_000_000   # length of the two identical long strings
+LOG2 = 19            # floor(log2(LINES)): 2**19 = 524288 <= 1_000_000 < 2**20
 
 
 def main():
-    path = sys.argv[1] if len(sys.argv) > 1 else "input.txt"
-    n = int(sys.argv[2]) if len(sys.argv) > 2 else LINES
-    length = int(sys.argv[3]) if len(sys.argv) > 3 else LENGTH
+    path = PATH
+    n = LINES
+    length = LENGTH
 
-    depth_limit = 2 * int(math.floor(math.log2(n)))
+    depth_limit = 2 * LOG2
     R = 2 * depth_limit                    # exact peel budget: 2 per level
     T = R + 2                              # number of distinct steering values
     if n < R + 4:
