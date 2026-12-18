@@ -133,7 +133,7 @@ $ /usr/bin/time -f %E ./bin/sort-rust < data/random.txt > /dev/null
 ## GCC / libstdc++
 
 `data/slow-libstdc++-16.txt` is another 100 MB file, with about the same number
-of lines of short text:
+of lines:
 
 ```
 $ wc -lc data/slow-libstdc++-16.txt
