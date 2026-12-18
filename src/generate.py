@@ -3,9 +3,9 @@
 
 Writes four files, each exactly FILE_SIZE bytes (run with `make data`):
 
-  data/evil-libstdc++-16.txt  quadratic-time input for libstdc++ std::sort (g++)
-  data/evil-libc++-23.txt     quadratic-time input for libc++ 23 std::sort (clang++)
-  data/evil-rust-1.100.txt    quadratic-time input for Rust 1.100 sort_unstable (ipnsort)
+  data/slow-libstdc++-16.txt  quadratic-time input for libstdc++ std::sort (g++)
+  data/slow-libc++-23.txt     quadratic-time input for libc++ 23 std::sort (clang++)
+  data/slow-rust-1.100.txt    quadratic-time input for Rust 1.100 sort_unstable (ipnsort)
   data/random.txt             a random baseline
 
 Each adversarial input forces the pinned standard-library sort into its
@@ -110,9 +110,9 @@ def _solve_cxx_log2n(total_lines):
 
 def main():
     write_lines("random.txt", gen_random())
-    write_lines("evil-libstdc++-16.txt", gen_libstdcxx())
-    write_lines("evil-libc++-23.txt", gen_libcxx())
-    write_lines("evil-rust-1.100.txt", gen_rust())
+    write_lines("slow-libstdc++-16.txt", gen_libstdcxx())
+    write_lines("slow-libc++-23.txt", gen_libcxx())
+    write_lines("slow-rust-1.100.txt", gen_rust())
 
 
 # ---------------------------------------------------------------------------

@@ -1,22 +1,22 @@
 # GCC, Clang and Rust string sorting is quadratically slow
 
-How long should it take to sort 10 MB of strings lexicographically on one CPU? You
-would expect a second or two, and usually you would be right. This repository
-builds 10 MB text files that each look utterly ordinary, yet make the standard
-sorting routines crawl: **minutes** for GCC's and Clang's `std::sort`, and
-**tens of seconds** for Rust's `sort_unstable`.
+How long should it take to sort 100 MB of strings lexicographically on one CPU? You
+would expect a few seconds, and usually you would be right. This repository
+builds 100 MB text files that each look utterly ordinary, yet make the standard
+sorting routines crawl: **hours** for GCC's and Clang's `std::sort`, and
+**over an hour** for Rust's `sort_unstable`.
 
 ## Summary
 
-On my computer, sorting a specially prepared 10 MB file on a single CPU
+On my computer, sorting a specially prepared 100 MB file on a single CPU
 (details below):
 
 | Sorter | Time |
 | --- | --- |
-| GNU `sort` | 1.9 s |
-| libstdc++ `std::sort` | 2 min 47 s |
-| libc++ `std::sort` | 4 min 14 s |
-| Rust `sort_unstable` | 40 s |
+| GNU `sort` | 21 s |
+| libstdc++ `std::sort` | 4 h 1 min |
+| libc++ `std::sort` | 8 h 27 min |
+| Rust `sort_unstable` | 1 h 10 min |
 
 ## The data
 
@@ -26,29 +26,26 @@ Generate all the input files into `data/`:
 $ make data
 ```
 
-`data/random.txt` is the baseline: 2.5 million lines, each three random
-lowercase letters. That is exactly 10 MB, which here, and for every file
-below, means 10,000,000 bytes.
+`data/random.txt` is the baseline: 25 million lines, each three random
+lowercase letters. That is exactly 100 MB, which here, and for every file
+below, means 100,000,000 bytes.
 
 ```
 $ wc -lc data/random.txt
- 2500000 10000000 data/random.txt
+ 25000000 100000000 data/random.txt
 $ head -n 3 data/random.txt
 kav
 hjf
 oed
 ```
 
-The Unix `sort` command orders it in about two seconds on my computer
+The Unix `sort` command orders it in about twenty seconds on my computer
 (`--parallel=1` keeps it on one CPU; by default it would spread the work across
 cores):
 
 ```
-$ time sort --parallel=1 data/random.txt > /dev/null
-
-real    0m1.883s
-user    0m1.818s
-sys     0m0.064s
+$ /usr/bin/time -f %E sort --parallel=1 data/random.txt > /dev/null
+0:21.14
 ```
 
 ## C++ implementation
@@ -123,107 +120,80 @@ On the random file all three are quick, even faster than GNU `sort` was on one
 CPU:
 
 ```
-$ time ./bin/sort-libstdc++ < data/random.txt > /dev/null
+$ /usr/bin/time -f %E ./bin/sort-libstdc++ < data/random.txt > /dev/null
+0:06.35
 
-real    0m0.606s
-user    0m0.519s
-sys     0m0.086s
+$ /usr/bin/time -f %E ./bin/sort-libc++ < data/random.txt > /dev/null
+0:06.40
 
-$ time ./bin/sort-libc++ < data/random.txt > /dev/null
-
-real    0m0.725s
-user    0m0.627s
-sys     0m0.098s
-
-$ time ./bin/sort-rust < data/random.txt > /dev/null
-
-real    0m0.610s
-user    0m0.541s
-sys     0m0.069s
+$ /usr/bin/time -f %E ./bin/sort-rust < data/random.txt > /dev/null
+0:06.82
 ```
 
 ## GCC / libstdc++
 
-`data/evil-libstdc++-16.txt` is another 10 MB file, with about the same number
+`data/slow-libstdc++-16.txt` is another 100 MB file, with about the same number
 of lines of short text:
 
 ```
-$ wc -lc data/evil-libstdc++-16.txt
- 2500023 10000000 data/evil-libstdc++-16.txt
+$ wc -lc data/slow-libstdc++-16.txt
+ 25000026 100000000 data/slow-libstdc++-16.txt
 ```
 
-GNU `sort` orders it in a fraction of a second, even faster than the random one:
+GNU `sort` orders it in a few seconds, even faster than the random one:
 
 ```
-$ time sort --parallel=1 data/evil-libstdc++-16.txt > /dev/null
-
-real    0m0.306s
-user    0m0.235s
-sys     0m0.071s
+$ /usr/bin/time -f %E sort --parallel=1 data/slow-libstdc++-16.txt > /dev/null
+0:03.21
 ```
 
-But libstdc++'s `std::sort` takes **nearly three minutes**:
+But libstdc++'s `std::sort` takes **four hours**:
 
 ```
-$ time ./bin/sort-libstdc++ < data/evil-libstdc++-16.txt > /dev/null
-
-real    2m46.647s
-user    2m46.506s
-sys     0m0.095s
+$ /usr/bin/time -f %E ./bin/sort-libstdc++ < data/slow-libstdc++-16.txt > /dev/null
+4:00:47
 ```
 
 ## Clang / libc++
 
-`data/evil-libc++-23.txt` is the corresponding 10 MB file for libc++:
+`data/slow-libc++-23.txt` is the corresponding 100 MB file for libc++:
 
 ```
-$ wc -lc data/evil-libc++-23.txt
- 2500096 10000000 data/evil-libc++-23.txt
+$ wc -lc data/slow-libc++-23.txt
+ 25000110 100000000 data/slow-libc++-23.txt
 ```
 
 Again `sort` shrugs it off:
 
 ```
-$ time sort --parallel=1 data/evil-libc++-23.txt > /dev/null
-
-real    0m0.332s
-user    0m0.265s
-sys     0m0.067s
+$ /usr/bin/time -f %E sort --parallel=1 data/slow-libc++-23.txt > /dev/null
+0:03.35
 ```
 
-And again `std::sort` grinds, this time for **over four minutes**:
+And again `std::sort` grinds, this time for **more than eight hours**:
 
 ```
-$ time ./bin/sort-libc++ < data/evil-libc++-23.txt > /dev/null
-
-real    4m13.525s
-user    4m13.402s
-sys     0m0.052s
+$ /usr/bin/time -f %E ./bin/sort-libc++ < data/slow-libc++-23.txt > /dev/null
+8:26:57
 ```
 
 ## Rust / `sort_unstable`
 
-`data/evil-rust-1.100.txt` is the 10 MB file for Rust. It has fewer, more varied
-lines, but GNU `sort` still handles it in well under a second:
+`data/slow-rust-1.100.txt` is the 100 MB file for Rust. It has fewer, more varied
+lines, but GNU `sort` still handles it in a few seconds:
 
 ```
-$ wc -lc data/evil-rust-1.100.txt
-  854110 10000000 data/evil-rust-1.100.txt
-$ time sort --parallel=1 data/evil-rust-1.100.txt > /dev/null
-
-real    0m0.561s
-user    0m0.532s
-sys     0m0.029s
+$ wc -lc data/slow-rust-1.100.txt
+ 8408785 100000000 data/slow-rust-1.100.txt
+$ /usr/bin/time -f %E sort --parallel=1 data/slow-rust-1.100.txt > /dev/null
+0:05.94
 ```
 
-`sort_unstable`, though, takes **over half a minute**:
+`sort_unstable`, though, takes **well over an hour**:
 
 ```
-$ time ./bin/sort-rust < data/evil-rust-1.100.txt > /dev/null
-
-real    0m39.997s
-user    0m39.967s
-sys     0m0.021s
+$ /usr/bin/time -f %E ./bin/sort-rust < data/slow-rust-1.100.txt > /dev/null
+1:10:20
 ```
 
 ## How to reproduce
@@ -231,10 +201,10 @@ sys     0m0.021s
 ```
 make data    # generate the input files into data/
 make         # build the sorters into bin/
-make time    # time each sorter on random.txt and on its own evil input
+make time    # time each sorter on random.txt and on its own slow input
 ```
 
-`make time` runs the slow cases, so it takes several minutes; `make
+`make time` runs the slow cases, so it takes many hours; `make
 time-libstdc++`, `make time-libc++` and `make time-rust` run one sorter each.
 `make clean` removes `bin/` and `data/`.
 
