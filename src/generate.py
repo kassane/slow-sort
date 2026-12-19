@@ -1,34 +1,41 @@
 #!/usr/bin/env python3
 """Generate the sort inputs into the data/ directory.
 
-Writes four files, each exactly FILE_SIZE bytes (run with `make data`):
+Writes six files, each exactly FILE_SIZE bytes (run with `make data`):
 
   data/slow-libstdc++-16.txt  quadratic-time input for libstdc++ std::sort (g++)
   data/slow-libc++-23.txt     quadratic-time input for libc++ 23 std::sort (clang++)
   data/slow-rust-1.100.txt    quadratic-time input for Rust 1.100 sort_unstable (ipnsort)
+  data/slow-d.txt             quadratic-time input for Phobos std.algorithm.sort (LDC)
+  data/slow-zig-0.17.txt      quadratic-time input for std.sort.pdq (Zig 0.17)
   data/random.txt             a random baseline
 
 Each adversarial input forces the pinned standard-library sort into its
 introsort depth-limit's heapsort fallback and then makes that fallback run
 in O(n^2) time, while the comparator stays an honest strict weak order over
-concrete strings; only the input is adversarial. libstdc++ and libc++ use a
-"Floyd" bottom-up heapsort, defeated by two equal long strings placed as
-adjacent heap leaves. Rust's ipnsort uses a top-down sift-down for which that
-trick only costs O(log n); it is instead defeated by a heap built backwards
-(by inverting pops) so a constant fraction of pops compare two long strings.
-See the per-generator notes below for how each construction works.
+concrete strings; only the input is adversarial. libstdc++, libc++ and
+Phobos use a "Floyd" bottom-up heapsort, defeated by two equal long strings
+placed as adjacent heap leaves. Rust's ipnsort uses a top-down sift-down for
+which that trick only costs O(log n); it is instead defeated by a heap built
+backwards (by inverting pops) so a constant fraction of pops compare two long
+strings. Zig's pdqsort also sifts down top-down, but its descent re-compares
+the sibling leaves on every extraction, so the Floyd payload is quadratic
+against it as well. See the per-generator notes below for how each
+construction works.
 """
+
 import os
 import random
 import string
 
 DATA_DIR = "data"
-FILE_SIZE = 100_000_000         # bytes; exact size of every generated file (divisible by 8)
+FILE_SIZE = 100_000_000  # bytes; exact size of every generated file (divisible by 8)
 
 
 # ===========================================================================
 # Common
 # ===========================================================================
+
 
 def write_lines(name, lines):
     os.makedirs(DATA_DIR, exist_ok=True)
@@ -87,8 +94,8 @@ def anti_heapsort_floyd(nbytes):
     with an entirely different (reverse-pop) construction."""
     assert nbytes % 2 == 0, "nbytes must be even"
     n_bulk = nbytes // 4
-    rest = nbytes - 2 * n_bulk              # bytes for the two longs (even)
-    long_string = "a" * (rest // 2 - 1)     # each long occupies len+1 bytes (newline)
+    rest = nbytes - 2 * n_bulk  # bytes for the two longs (even)
+    long_string = "a" * (rest // 2 - 1)  # each long occupies len+1 bytes (newline)
     assert len(long_string) >= 1, "nbytes too small"
     return ["b"] * n_bulk + [long_string, long_string]
 
@@ -99,7 +106,7 @@ def _solve_cxx_log2n(total_lines):
     depth is 2*floor(log2(line count)), so the two are mutually dependent.
     `total_lines(lg)` returns the exact line count the generator produces at a
     trial lg; iterate until lg == floor(log2(total_lines(lg)))."""
-    lg = (FILE_SIZE // 4).bit_length() - 1      # initial guess: ~FILE_SIZE/4 lines
+    lg = (FILE_SIZE // 4).bit_length() - 1  # initial guess: ~FILE_SIZE/4 lines
     for _ in range(100):
         new_lg = total_lines(lg).bit_length() - 1
         if new_lg == lg:
@@ -113,6 +120,8 @@ def main():
     write_lines("slow-libstdc++-16.txt", gen_libstdcxx())
     write_lines("slow-libc++-23.txt", gen_libcxx())
     write_lines("slow-rust-1.100.txt", gen_rust())
+    write_lines("slow-d.txt", gen_d())
+    write_lines("slow-zig-0.17.txt", gen_zig())
 
 
 # ---------------------------------------------------------------------------
@@ -134,12 +143,13 @@ def main():
 # We peel two elements Y Z.
 def gen_libstdcxx():
     def total_lines(lg):
-        steering = 2 + 4 * lg              # front(2) + tail(R=2*depth_limit=4*lg)
-        payload = (FILE_SIZE - 3 * steering) // 4 + 2   # 3 bytes/steering line
+        steering = 2 + 4 * lg  # front(2) + tail(R=2*depth_limit=4*lg)
+        payload = (FILE_SIZE - 3 * steering) // 4 + 2  # 3 bytes/steering line
         return steering + payload
+
     lg = _solve_cxx_log2n(total_lines)
     depth_limit = 2 * lg
-    R = 2 * depth_limit                    # exact peel budget: 2 per level
+    R = 2 * depth_limit  # exact peel budget: 2 per level
 
     # The two largest steering values (R, R+1 are the top two of R+2 values).
     front = [short_string(R + 1, 2, "c", "z"), short_string(R, 2, "c", "z")]
@@ -235,13 +245,13 @@ def _build(payload, depth):
         # hold the largest marker, every other slot carries its own index.
         markers = list(range(length))
         for p in positions:
-            markers[p] = length               # largest -> the pivot/batch value
+            markers[p] = length  # largest -> the pivot/batch value
         pivot_pos = _partition_equals_on_right(markers, 0, length)
         assert pivot_pos == length - 9, (k, length, pivot_pos)
-        left_ids = markers[0:pivot_pos]        # ids landing left, in final order
+        left_ids = markers[0:pivot_pos]  # ids landing left, in final order
         # Pre-partition array for this level: batch value on the ninther slots,
         # the previous survivor placed so the partition reproduces it on the left.
-        batch = short_string(k - 1, 2, "c", "z")   # batch k: increases outward, > "b"
+        batch = short_string(k - 1, 2, "c", "z")  # batch k: increases outward, > "b"
         a = [None] * length
         for p in positions:
             a[p] = batch
@@ -254,12 +264,15 @@ def _build(payload, depth):
 def gen_libcxx():
     def total_lines(lg):
         depth = 2 * lg
-        steering_bytes = 27 * depth        # 9 lines/level * 3 bytes * depth levels
+        steering_bytes = 27 * depth  # 9 lines/level * 3 bytes * depth levels
         payload = (FILE_SIZE - steering_bytes) // 4 + 2
-        return payload + 9 * depth         # _build prepends 9 lines per level
+        return payload + 9 * depth  # _build prepends 9 lines per level
+
     lg = _solve_cxx_log2n(total_lines)
     depth = 2 * lg
-    steering_bytes = 9 * sum(len(short_string(i, 2, "c", "z")) + 1 for i in range(depth))
+    steering_bytes = 9 * sum(
+        len(short_string(i, 2, "c", "z")) + 1 for i in range(depth)
+    )
     lines = _build(anti_heapsort_floyd(FILE_SIZE - steering_bytes), depth)
 
     assert len(lines).bit_length() - 1 == lg, "line count disagrees with solved lg"
@@ -334,7 +347,7 @@ PSEUDO_MEDIAN_REC_THRESHOLD = 64
 # First-character ranges (disjoint, ordered): pebbles < payload shorts < steering.
 RUST_PAYLOAD_FIRST = ("b", "x")
 RUST_STEER_FIRST = ("y", "z")
-RUST_SHORT_LEN = 5          # short payload lines: 5 chars + newline = 6 bytes
+RUST_SHORT_LEN = 5  # short payload lines: 5 chars + newline = 6 bytes
 # Capacity of a 5-char line over first-char range "b".."x" is 23*26**4 ~= 10.7M
 # distinct strings, enough payload lines for files up to ~130 MB.
 
@@ -433,10 +446,10 @@ def _build_rust(payload, depth, steer_len):
 
         markers = list(range(length))
         for p in positions:
-            markers[p] = length               # largest -> the pivot/batch value
+            markers[p] = length  # largest -> the pivot/batch value
         num_lt = _rust_partition(markers, positions[0])
         assert num_lt == prev_len, (k, length, num_lt, prev_len)
-        left_ids = markers[0:num_lt]           # ids landing left, in final order
+        left_ids = markers[0:num_lt]  # ids landing left, in final order
 
         batch = short_string(k - 1, steer_len, *RUST_STEER_FIRST)  # increases outward
         a = [None] * length
@@ -470,35 +483,35 @@ def _rust_heap_keys(N):
         mm = m[0]
         e = H[v]
         u = v
-        while u > 1:                   # shift the root->v path down one slot
+        while u > 1:  # shift the root->v path down one slot
             setH(u, H[u // 2])
             u //= 2
-        setH(1, mm)                    # new global max key at the root
-        setH(mm + 1, e)                # evicted element -> new last leaf
+        setH(1, mm)  # new global max key at the root
+        setH(mm + 1, e)  # evicted element -> new last leaf
         m[0] = mm + 1
 
     def pull(v):
         if m[0] < N:
             unpop(v)
 
-    setH(1, 1)                         # smallest heap: key 1 over key 0
+    setH(1, 1)  # smallest heap: key 1 over key 0
     setH(2, 0)
     m[0] = 2
     while m[0] < N:
         x, y = pos[0], pos[1]
-        j = x // 2                     # candidate shared parent of the pebbles
+        j = x // 2  # candidate shared parent of the pebbles
         if (x ^ y) == 1 and j % 4 == 0 and j >= 4 and max(x, y) == m[0]:
             # one gadget period: 8 reverse-pops, 3 of them (the j's) future hits
             for v in (j + 1, j, j + 2, j + 3, j, j):
                 pull(v)
-            pull(pos[0])               # lift pebble 0 to root, it falls back
-            pull(pos[1])               # lift pebble 1, re-pairing them one notch up
+            pull(pos[0])  # lift pebble 0 to root, it falls back
+            pull(pos[1])  # lift pebble 1, re-pairing them one notch up
         else:
             # bootstrap: nudge the pebbles back to a sibling-aligned frontier
             pull(pos[0])
             if (pos[0] ^ pos[1]) != 1:
                 pull(pos[1])
-    return H[1:N + 1]                  # 0-indexed heap array of keys 0..N-1
+    return H[1 : N + 1]  # 0-indexed heap array of keys 0..N-1
 
 
 def _rust_steering(payload_len, depth, steer_len):
@@ -524,8 +537,8 @@ def gen_rust():
     short_bytes = short_len + 1
     nf_steer = ord(RUST_STEER_FIRST[1]) - ord(RUST_STEER_FIRST[0]) + 1
 
-    N = FILE_SIZE // (2 * short_bytes)      # initial guess (longs ~ shorts)
-    depth = 2 * (N.bit_length() - 1)        # 2*floor(log2(N)); refined from total below
+    N = FILE_SIZE // (2 * short_bytes)  # initial guess (longs ~ shorts)
+    depth = 2 * (N.bit_length() - 1)  # 2*floor(log2(N)); refined from total below
     steer_lines = steer_bytes = 0
     for _ in range(100):
         steer_len = _min_length(depth, nf_steer)
@@ -546,20 +559,22 @@ def gen_rust():
 
     # Exact byte fit: the two pebbles absorb whatever bytes remain.
     short_total = (N - 2) * short_bytes
-    long_chars = FILE_SIZE - 2 - short_total - steer_bytes   # p0+p1 (two newlines out)
+    long_chars = FILE_SIZE - 2 - short_total - steer_bytes  # p0+p1 (two newlines out)
     assert long_chars > 2, "FILE_SIZE too small for the rust payload"
     p0 = long_chars // 2
     p1 = long_chars - p0
-    long0 = "a" * p0                 # key 0: smallest
-    long1 = "a" * (p1 - 1) + "b"     # key 1: distinct, > long0, still "a"-led < shorts
+    long0 = "a" * p0  # key 0: smallest
+    long1 = "a" * (p1 - 1) + "b"  # key 1: distinct, > long0, still "a"-led < shorts
 
     keys = _rust_heap_keys(N)
+
     def key_str(k):
         if k == 0:
             return long0
         if k == 1:
             return long1
         return short_string(k - 2, short_len, *RUST_PAYLOAD_FIRST)
+
     payload = [key_str(k) for k in keys]
 
     lines = _build_rust(payload, depth, steer_len)
@@ -572,11 +587,348 @@ def gen_rust():
 
 
 # ---------------------------------------------------------------------------
+# d-ldc2 : Phobos introsort adversary (reverse construction + Floyd payload)
+# ---------------------------------------------------------------------------
+# Phobos std.algorithm.sorting.sort is quickSortImpl: a Hoare partition whose
+# pivot is medianOf of {0, mid-q, mid, mid+q, n-1} (median-of-3 below 512),
+# a depth budget seeded with the full length and multiplied by 2/3 on every
+# partition, recursion into the shorter side plus a loop over the longer one,
+# and -- once the budget hits 0 -- HeapOps.heapSort: bottom-up buildHeap plus
+# extraction via `percolate`, the Floyd sift that compares the two children
+# at every node it descends. So the payload is the anti_heapsort_floyd shape
+# again, and the forcing is cheaper than the C++ ones: log_{3/2}(n) ~
+# 1.7*log2(n) partitions, each peeling exactly the five getPivot sample
+# slots. We build the input in reverse, inverting one partition per level:
+# the batch value sits on all five sample slots (so the pivot is exactly the
+# batch), partitioning peels the four left-hand copies into the tail, and we
+# put the survivors back where the forward partition reads them from.
+def _build_d(payload, depth):
+    """Reverse construction: prepend `depth` batches covering the five
+    getPivot sample slots, each batch larger than everything added before
+    it, each forward partition inverted to leave `survivors` untouched on
+    the left (they are all smaller than the batch/pivot, so Hoare partition
+    only ever compares them against the pivot, never against each other --
+    the permutation depends solely on the batch-vs-smaller pattern)."""
+    survivors = list(payload)
+    for k in range(1, depth + 1):
+        n = len(survivors) + 5
+        mid, q = n // 2, n // 4
+        slots = [0, mid - q, mid, mid + q, n - 1]
+        assert len(set(slots)) == 5 and mid + q < n - 5, (n, slots)
+        batch = short_string(k - 1, 2, "c", "z")  # increases outward
+        a = [None] * n
+        for p in slots:
+            a[p] = batch
+        # forward partition relocates the survivors sitting on the four left
+        # sample slots into the tail; put them back where they are read from
+        a[n - 5], a[n - 4], a[n - 3], a[n - 2] = (
+            survivors[mid + q],
+            survivors[mid],
+            survivors[mid - q],
+            survivors[0],
+        )
+        for i in range(n - 5):
+            if i not in slots:
+                a[i] = survivors[i]
+        assert all(x is not None for x in a)
+        survivors = a
+    return survivors
+
+
+def gen_d():
+    # Fixed point: K partitions must be exactly what exhausts quickSortImpl's
+    # 2/3-per-partition depth budget for the final line count L1 = N + 5K
+    # (heapSort then runs on the untouched N-line payload); the bytes must
+    # add up to FILE_SIZE exactly.
+    def depth_of(L):
+        k = 0
+        while L:
+            L = (L * 2) // 3
+            k += 1
+        return k
+
+    def budget(K):
+        b = FILE_SIZE - 15 * K  # 5K batch lines, 2 chars + newline
+        n_bulk = (b - 2) // 4  # "b" lines (2 bytes each)
+        return n_bulk + 2, b - 2 * n_bulk - 2  # payload lines N, long chars
+
+    K = depth_of(FILE_SIZE // 4)
+    while True:
+        N, _ = budget(K)
+        K2 = depth_of(N + 5 * K)
+        if K2 == K:
+            break
+        K = K2
+    N, long_chars = budget(K)
+    assert K == depth_of(N + 5 * K), "depth fixed point failed"
+    assert long_chars > 2, "FILE_SIZE too small for the d payload"
+    p0 = long_chars // 2
+    long0, long1 = "a" * p0, "a" * (long_chars - p0)
+
+    lines = _build_d(["b"] * (N - 2) + [long0, long1], K)
+    total = sum(len(s) + 1 for s in lines)
+    assert total == FILE_SIZE, (total, FILE_SIZE)
+    return lines
+
+
+# ---------------------------------------------------------------------------
+# zig-0.17 : pdqsort adversary (reverse construction + Floyd payload)
+# ---------------------------------------------------------------------------
+# Zig's std.sort.pdq (lib/std/sort/pdq.zig) is pdqsort: insertion cutoff at
+# 24, a Tukey's-ninther pivot (sort3 at {i,j,k}+/-1 around the quartiles),
+# breakPatterns (3 deterministic xorshift64 swaps seeded by the range length)
+# before partitioning any range that was the larger side of an imbalanced
+# partition, a partialInsertionSort fast path when the pivot hint says
+# "increasing", and -- once a range has seen floor(log2(len)) imbalanced
+# partitions -- heapsort. Its siftDown is a top-down descent that picks the
+# greater child and stops as soon as the heap invariant holds; against that,
+# the anti_heapsort_floyd payload still costs Theta(n) long-long comparisons
+# (the two equal longs settle into sibling leaves and every extraction's
+# descent reaches their parent exactly once -- measured ~1 per pop on a
+# faithful port of heapContext).
+#
+# The limit only decrements when !balanced, i.e. when a range was the LARGER
+# side of an imbalanced partition, and the smaller side (forced balanced=true)
+# is sorted immediately. So the forcing chain is the left ("less than pivot")
+# side at every level, each level peels just the 9 pivot-sample slots off the
+# right (8 beside the pivot, all <= 24 -> insertion sort), and the payload
+# survives as range [0, P) until the limit reaches 0 and pdqContext heap
+# sorts it. We build the input in reverse, inverting one partition per level:
+#
+#   * Each batch is 9 EQUAL strings on the ninther sample slots
+#     {i-1,i,i+1, j-1,j,j+1, k-1,k,k+1}, all larger than everything added so
+#     far; batches increase outward. Equal batch values make every sort3 a
+#     no-op, so the pivot is exactly the batch value and partition peels all
+#     9 to the right, leaving the payload side on the left -- which pdqContext
+#     pushes onto the stack (it defers the LARGER side) and pops next.
+#   * Partition only compares elements against the pivot, so -- as with the
+#     libc++ and Rust constructions -- the permutation depends solely on the
+#     batch-vs-smaller pattern: we compute it once per level with markers and
+#     invert it, reproducing the previous survivor exactly on the left.
+#   * breakPatterns runs before every non-root chain partition; its swaps are
+#     position-only, so we apply the same 3 swaps in reverse to the level.
+#     The root never shuffles (balanced=true) but must dodge
+#     partialInsertionSort, which fires on an "increasing" hint: one decoy
+#     string (larger than the batch, hence peeled to the right) at sample
+#     slot i-1 forces exactly 2 sort3 swaps, i.e. hint "unknown", while the
+#     pivot stays on the batch value.
+#
+# After floor(log2(total lines)) chain partitions the limit hits 0 and the
+# fallback heap sorts the payload. Ordering: "aaa...a" < "b" < "ca" < ... .
+def _zig_sort3(a, i, j, k, sw):
+    if a[j] < a[i]:
+        a[i], a[j] = a[j], a[i]
+        sw.append(1)
+    if a[k] < a[j]:
+        a[j], a[k] = a[k], a[j]
+        sw.append(1)
+    if a[j] < a[i]:
+        a[i], a[j] = a[j], a[i]
+        sw.append(1)
+
+
+def _zig_partition(a, lo, hi, pivot):
+    """std.sort.pdq's block partition (lib/std/sort/pdq.zig, ported
+    line-for-line); returns (pivot's final index, was_already_partitioned)."""
+    a[lo], a[pivot] = a[pivot], a[lo]
+    i, j = lo + 1, hi - 1
+    while i <= j and a[i] < a[lo]:
+        i += 1
+    while i <= j and not (a[j] < a[lo]):
+        j -= 1
+    if i > j:
+        a[j], a[lo] = a[lo], a[j]
+        return j, True
+    a[i], a[j] = a[j], a[i]
+    i += 1
+    j -= 1
+    off_l = [0] * 64
+    off_r = [0] * 64
+    l_base, r_base = i, j
+    nl = nr = sl = sr = 0
+    while i <= j:
+        unknown = j + 1 - i
+        if nl == 0:
+            left_split = min(64, unknown // 2 if nr == 0 else unknown)
+        else:
+            left_split = 0
+        if nr == 0:
+            right_split = min(64, unknown - left_split)
+        else:
+            right_split = 0
+        for t in range(left_split):
+            off_l[nl] = t
+            nl += 0 if a[i + t] < a[lo] else 1
+        i += left_split
+        for t in range(right_split):
+            off_r[nr] = t
+            nr += 1 if a[j - t] < a[lo] else 0
+        j -= right_split
+        num = min(nl, nr)
+        for m in range(num):
+            x = l_base + off_l[sl + m]
+            y = r_base - off_r[sr + m]
+            a[x], a[y] = a[y], a[x]
+        nl -= num
+        nr -= num
+        sl += num
+        sr += num
+        if nl == 0:
+            sl = 0
+            l_base = i
+        if nr == 0:
+            sr = 0
+            r_base = j
+    if nl > 0:
+        while nl > 0:
+            nl -= 1
+            a[l_base + off_l[sl + nl]], a[j] = a[j], a[l_base + off_l[sl + nl]]
+            j -= 1
+        i = j + 1
+    if nr > 0:
+        while nr > 0:
+            nr -= 1
+            a[r_base - off_r[sr + nr]], a[i] = a[i], a[r_base - off_r[sr + nr]]
+            i += 1
+        j = i - 1
+    a[j], a[lo] = a[lo], a[j]
+    return j, False
+
+
+def _zig_break_swaps(lo, hi):
+    """breakPatterns' three xorshift64 swaps (position-only, seeded by len)."""
+    ln = hi - lo
+    if ln < 8:
+        return []
+    rand = ln
+    modulus = 1 << (ln - 1).bit_length()
+    swaps = []
+    i = lo + (ln // 4) * 2 - 1
+    while i <= lo + (ln // 4) * 2 + 1:
+        rand ^= (rand << 13) & 0xFFFFFFFFFFFFFFFF
+        rand ^= rand >> 7
+        rand ^= (rand << 17) & 0xFFFFFFFFFFFFFFFF
+        other = rand & (modulus - 1)
+        if other >= ln:
+            other -= ln
+        swaps.append((i, lo + other))
+        i += 1
+    return swaps
+
+
+def _build_zig(payload, depth):
+    """Reverse construction: prepend `depth` batches of the nine ninther
+    sample slots, each batch larger and each level inverting one forward
+    pdqContext cycle (breakPatterns, chosePivot, partition), so forward
+    pdqsort peels 9 strings per level and finally heap sorts the payload."""
+    survivors = list(payload)
+    for k in range(1, depth + 1):
+        length = len(survivors) + 9
+        i = (length // 4) * 1
+        j = (length // 4) * 2
+        k3 = (length // 4) * 3
+        samples = (i - 1, i, i + 1, j - 1, j, j + 1, k3 - 1, k3, k3 + 1)
+        assert i >= 1 and len(set(samples)) == 9, (k, length)
+        is_root = k == depth
+
+        # Markers: identity for the survivor slots, batch on the sample
+        # slots (plus one decoy above the batch at the root). Marker order
+        # mirrors real value order (survivor < batch < decoy), so the sort3s
+        # and the partition -- which only ever compare against pivot/sample
+        # values -- behave exactly as they will on the real strings.
+        markers = list(range(length))
+        for p in samples:
+            markers[p] = length
+        if is_root:
+            markers[i - 1] = length + 1
+
+        # chosePivot: all-batch samples make every sort3 a no-op (hint =
+        # increasing, harmless on a chain range whose balanced flag is false).
+        # At the root the decoy forces 2 swaps -> hint = unknown, which is
+        # what keeps partialInsertionSort from shifting the payload.
+        sw = []
+        _zig_sort3(markers, i - 1, i, i + 1, sw)
+        _zig_sort3(markers, j - 1, j, j + 1, sw)
+        _zig_sort3(markers, k3 - 1, k3, k3 + 1, sw)
+        _zig_sort3(markers, i, j, k3, sw)
+        if is_root:
+            assert 1 <= len(sw) <= 11, sw  # hint == unknown
+        else:
+            assert not sw, (k, sw)  # hint == increasing
+        assert markers[j] == length, (k, markers[j])  # pivot is the batch
+
+        # partition: the identities (the previous survivors) must come out
+        # on the left, in order, and the batch must not be "already
+        # partitioned" (which would move a survivor past the pivot).
+        mid, was_partitioned = _zig_partition(markers, 0, length, j)
+        assert not was_partitioned and mid == len(survivors), (k, mid)
+        left_ids = markers[0:mid]
+
+        batch = short_string(k - 1, 2, "c", "z")  # increases outward
+        a = [None] * length
+        for p in samples:
+            a[p] = batch
+        if is_root:
+            a[i - 1] = short_string(depth, 2, "c", "z")  # decoy > every batch
+        for idx, pos in enumerate(left_ids):
+            a[pos] = survivors[idx]
+        assert all(x is not None for x in a)
+
+        # breakPatterns runs before every non-root partition of the chain;
+        # invert it last so the forward shuffle restores exactly `a`.
+        if not is_root:
+            for x, y in reversed(_zig_break_swaps(0, length)):
+                a[x], a[y] = a[y], a[x]
+        survivors = a
+    return survivors
+
+
+def gen_zig():
+    # Fixed point: D = floor(log2(total lines)) + 1 construction steps must
+    # be exactly what exhausts pdqContext's limit (the root never decrements
+    # it, each chain node decrements once, heapsort fires on the payload),
+    # and the byte budget must be exact. heapContext compares the two long
+    # keys about once per extraction, so the work is P * L/2 char comparisons
+    # (P payload lines, L chars in the two longs). The maximum under the byte
+    # budget would be L ~= 2P and take days at FILE_SIZE; instead the longs
+    # together use about FILE_SIZE/80 bytes, which lands the full-scale sort
+    # in hours like the other generators.
+    def budget(D):
+        steer_bytes = 27 * D  # 9D batch lines, 2 chars + newline
+        P = (FILE_SIZE - steer_bytes - FILE_SIZE // 80 + 4) // 2
+        return P, steer_bytes
+
+    lg = (FILE_SIZE // 4).bit_length() - 1  # floor(log2) of the initial guess
+    for _ in range(100):
+        D = lg + 1
+        P, steer_bytes = budget(D)
+        new_lg = (P + 9 * D).bit_length() - 1
+        if new_lg == lg:
+            break
+        lg = new_lg
+    else:
+        raise RuntimeError("zig limit fixed point did not converge")
+
+    long_chars = FILE_SIZE - 2 * (P - 2) - steer_bytes - 2
+    assert long_chars > 2, "FILE_SIZE too small for the zig payload"
+    p0 = long_chars // 2
+    long0, long1 = "a" * p0, "a" * (long_chars - p0)
+
+    lines = _build_zig(["b"] * (P - 2) + [long0, long1], D)
+
+    total_bytes = sum(len(s) + 1 for s in lines)
+    assert total_bytes == FILE_SIZE, (total_bytes, FILE_SIZE)
+    assert len(lines) == P + 9 * D, (len(lines), P + 9 * D)
+    assert D == (len(lines)).bit_length(), "D must exhaust the limit"
+    return lines
+
+
+# ---------------------------------------------------------------------------
 # random baseline : FILE_SIZE/4 lines of 3 random letters a-z
 # ---------------------------------------------------------------------------
 RANDOM_SEED = 12345
-RANDOM_LENGTH = 3               # 3 letters + newline = 4 bytes/line, so FILE_SIZE/4 lines,
-                                 # matching the line count of the other generators above
+RANDOM_LENGTH = 3  # 3 letters + newline = 4 bytes/line, so FILE_SIZE/4 lines,
+# matching the line count of the other generators above
 
 
 def gen_random():

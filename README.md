@@ -1,9 +1,9 @@
-# GCC, Clang and Rust string sorting is quadratically slow
+# GCC, Clang, Rust, D and Zig string sorting is quadratically slow
 
 How long should it take to sort 100 MB of strings lexicographically on one CPU? You
 would expect a few seconds, and usually you would be right. This repository
 builds 100 MB text files that each look utterly ordinary, yet make the standard
-sorting routines crawl: **hours** for GCC's and Clang's `std::sort`, and
+sorting routines crawl: **hours** for GCC's, Clang's, D's and Zig's sorts, and
 **over an hour** for Rust's `sort_unstable`.
 
 ## Summary
@@ -17,6 +17,8 @@ On my computer, sorting a specially prepared 100 MB file on a single CPU
 | libstdc++ `std::sort` | 4 h 1 min |
 | libc++ `std::sort` | 8 h 27 min |
 | Rust `sort_unstable` | 1 h 10 min |
+| D `std.algorithm.sort` | {{D_SLOW_HM}} |
+| Zig `std.sort.pdq` | {{ZIG_SLOW_HM}} |
 
 ## The data
 
@@ -114,9 +116,85 @@ Compile it with the pinned toolchain:
 $ rustc +1.100.1 -O -o bin/sort-rust src/sort.rs
 ```
 
+## D implementation
+
+D's standard library sort, Phobos' `sort`, is an introsort too: when the
+recursion gets too deep it falls back to heapsort. [`src/sort.d`](src/sort.d)
+reads the lines, sorts them, and prints them:
+
+```d
+import std.stdio;
+import std.algorithm;
+import std.array;
+
+void main() {
+    stdin.byLineCopy
+         .array
+         .sort
+         .each!writeln;
+}
+```
+
+Compile it with the pinned LDC:
+
+```
+$ ldc2 -preview=safer -release -O -of=bin/sort-d src/sort.d
+```
+
+## Zig implementation
+
+Zig's `std.sort.pdq` is a pattern-defeating quicksort that also falls back to
+heapsort when partitions turn out too uneven. [`src/sort.zig`](src/sort.zig)
+reads the lines from stdin, sorts them with `std.sort.pdq`, and writes them to
+stdout:
+
+```zig
+// Reads lines from stdin, sorts them with std.sort.pdq, writes them to stdout.
+const std = @import("std");
+const Io = std.Io;
+
+fn lessThan(_: void, a: []const u8, b: []const u8) bool {
+    return std.mem.lessThan(u8, a, b);
+}
+
+pub fn main(init: std.process.Init) !void {
+    // The input lines and the line index live for the whole process.
+    const gpa = init.arena.allocator();
+    const io = init.io;
+
+    var stdin_buffer: [256 * 1024]u8 = undefined;
+    var stdin_reader: Io.File.Reader = .init(.stdin(), io, &stdin_buffer);
+    var data = try stdin_reader.interface.allocRemaining(gpa, .unlimited);
+    if (data.len > 0 and data[data.len - 1] == '\n') data = data[0 .. data.len - 1];
+
+    var lines: std.ArrayList([]const u8) = .empty;
+    if (data.len > 0) {
+        var it = std.mem.splitScalar(u8, data, '\n');
+        while (it.next()) |line| try lines.append(gpa, line);
+    }
+
+    std.sort.pdq([]const u8, lines.items, {}, lessThan);
+
+    var stdout_buffer: [256 * 1024]u8 = undefined;
+    var stdout_file_writer: Io.File.Writer = .init(.stdout(), io, &stdout_buffer);
+    const stdout_writer = &stdout_file_writer.interface;
+    for (lines.items) |line| {
+        try stdout_writer.writeAll(line);
+        try stdout_writer.writeByte('\n');
+    }
+    try stdout_writer.flush();
+}
+```
+
+Compile it with the pinned Zig:
+
+```
+$ zig build-exe -O ReleaseFast -femit-bin=bin/sort-zig src/sort.zig
+```
+
 ## Sorting the random file
 
-On the random file all three are quick, even faster than GNU `sort` was on one
+On the random file all five are quick, even faster than GNU `sort` was on one
 CPU:
 
 ```
@@ -128,6 +206,12 @@ $ /usr/bin/time -f %E ./bin/sort-libc++ < data/random.txt > /dev/null
 
 $ /usr/bin/time -f %E ./bin/sort-rust < data/random.txt > /dev/null
 0:06.82
+
+$ /usr/bin/time -f %E ./bin/sort-d < data/random.txt > /dev/null
+0:16.27
+
+$ /usr/bin/time -f %E ./bin/sort-zig < data/random.txt > /dev/null
+{{ZIG_RANDOM}}
 ```
 
 ## GCC / libstdc++
@@ -196,17 +280,66 @@ $ /usr/bin/time -f %E ./bin/sort-rust < data/slow-rust-1.100.txt > /dev/null
 1:10:20
 ```
 
+## D / Phobos
+
+`data/slow-d.txt` is the corresponding 100 MB file for D, with about the same
+number of lines as the random one:
+
+```
+$ wc -lc data/slow-d.txt
+ 25000052 100000000 data/slow-d.txt
+```
+
+GNU `sort` orders it in a couple of seconds:
+
+```
+$ /usr/bin/time -f %E sort --parallel=1 data/slow-d.txt > /dev/null
+0:02.60
+```
+
+But Phobos' `sort` takes **hours**:
+
+```
+$ /usr/bin/time -f %E ./bin/sort-d < data/slow-d.txt > /dev/null
+{{D_SLOW}}
+```
+
+## Zig / `std.sort.pdq`
+
+`data/slow-zig-0.17.txt` is the file for Zig. It has many more, much shorter
+lines than the random one:
+
+```
+$ wc -lc data/slow-zig-0.17.txt
+ 49374885 100000000 data/slow-zig-0.17.txt
+```
+
+GNU `sort` still shrugs it off:
+
+```
+$ /usr/bin/time -f %E sort --parallel=1 data/slow-zig-0.17.txt > /dev/null
+0:05.55
+```
+
+And `std.sort.pdq` grinds, for **hours**:
+
+```
+$ /usr/bin/time -f %E ./bin/sort-zig < data/slow-zig-0.17.txt > /dev/null
+{{ZIG_SLOW}}
+```
+
 ## How to reproduce
 
 ```
 make data    # generate the input files into data/
 make         # build the sorters into bin/
 make time    # time each sorter on random.txt and on its own slow input
+make test    # check the generators against Python ports of the sorts
 ```
 
 `make time` runs the slow cases, so it takes many hours; `make
-time-libstdc++`, `make time-libc++` and `make time-rust` run one sorter each.
-`make clean` removes `bin/` and `data/`.
+time-libstdc++`, `make time-libc++`, `make time-rust`, `make time-d` and
+`make time-zig` run one sorter each. `make clean` removes `bin/` and `data/`.
 
 ## License
 
